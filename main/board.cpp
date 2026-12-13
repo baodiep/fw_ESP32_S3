@@ -3,6 +3,7 @@
 #include "board.h"
 #include "ui.h"
 #include "driver/gpio.h"
+#include "driver/ledc.h"
 #include "driver/i2c_master.h"
 #include "driver/i2s_std.h"
 #include "driver/spi_master.h"
@@ -59,7 +60,7 @@ static void initTouch() {
     }
     ESP_LOGW("board", "Touch not ready; physical BOOT button available");
 }
-desk::Key touch() {
+desk::Key touch(desk::Page page) {
     static desk::Key key = desk::Key::None;
     static int64_t last = 0;
     uint8_t info = 0, points[70];
@@ -71,7 +72,7 @@ desk::Key touch() {
         if (esp_timer_get_time() - last > 150000)
             key = desk::Key::None;
     } else if ((info & 8) && readTouch(0x14, points, contacts * 7)) {
-        key = fnk::decode(points, contacts);
+        key = fnk::decode(points, contacts, page);
         last = esp_timer_get_time();
     }
     return key;
@@ -134,6 +135,19 @@ bool init() {
         if (op.wait)
             vTaskDelay(pdMS_TO_TICKS(op.wait));
     }
+    ledc_timer_config_t timer{};
+    timer.speed_mode = LEDC_LOW_SPEED_MODE;
+    timer.timer_num = LEDC_TIMER_0;
+    timer.duty_resolution = LEDC_TIMER_10_BIT;
+    timer.freq_hz = 5000;
+    timer.clk_cfg = LEDC_AUTO_CLK;
+    ledc_channel_config_t channel{};
+    channel.speed_mode = timer.speed_mode;
+    channel.gpio_num = 41;
+    channel.channel = LEDC_CHANNEL_0;
+    channel.timer_sel = timer.timer_num;
+    if (ledc_timer_config(&timer) != ESP_OK || ledc_channel_config(&channel) != ESP_OK)
+        return false;
     initTouch();
     return true;
 }
@@ -149,7 +163,14 @@ void show(const desk::Screen &s) {
         transfer(0x3c, stage, fnk::count * 2, true);
         memcpy(old, p, fnk::count * 2);
     }
-    gpio_set_level(GPIO_NUM_41, 1);
+}
+void brightness(int value) {
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 1023 * value / 100);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+}
+void volume(int value) {
+    if (codec && esp_codec_dev_set_out_vol(codec, value))
+        ESP_LOGW("board", "Volume change failed");
 }
 bool held() {
     return gpio_get_level(GPIO_NUM_0) == 0;

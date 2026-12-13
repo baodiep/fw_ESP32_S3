@@ -1,5 +1,6 @@
 #include <algorithm>
 #include "network.h"
+#include "history.h"
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
 #include "esp_crt_bundle.h"
@@ -15,13 +16,29 @@
 #include <cstring>
 #include <strings.h>
 #include <ctime>
+#include <sys/time.h>
+#include "schedule.h"
 
 namespace net {
 struct Settings {
     char ssid[33], password[64], url[256], token[129];
 };
 static Settings cfg{};
-static std::atomic_bool linkUp{};
+static std::atomic_bool linkUp{}, synchronized{};
+bool clockSet() {
+    return synchronized.load();
+}
+static bool setClock(const char *line) {
+    char *end = nullptr;
+    auto t = strtoll(line, &end, 10);
+    if (!end || *end || !desk::trusted(t))
+        return false;
+    timeval tv{t, 0};
+    if (settimeofday(&tv, nullptr))
+        return false;
+    synchronized = true;
+    return true;
+}
 bool connected() {
     return linkUp;
 }
@@ -29,8 +46,18 @@ bool configured() {
     return cfg.url[0] && cfg.token[0];
 }
 static void event(void *, esp_event_base_t base, int32_t id, void *) {
-    if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP)
+    if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         linkUp = true;
+        static bool started = false;
+        if (!started) {
+            esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
+            esp_sntp_setservername(0, "pool.ntp.org");
+            esp_sntp_set_time_sync_notification_cb([](timeval *) { synchronized = true; });
+            esp_sntp_init();
+            started = true;
+        } else
+            esp_sntp_restart();
+    }
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED)
         linkUp = false;
 }
@@ -83,16 +110,22 @@ static void console(void *) {
         }
         if (!n)
             continue;
-        bool ok = false;
+        bool ok = false, clockOnly = false;
         if (n < sizeof line) {
             line[n] = 0;
-            ok = store(line);
+            if (history::command(line)) {
+                memset(line, 0, sizeof line);
+                n = 0;
+                continue;
+            }
+            clockOnly = !strncmp(line, "CLOCK ", 6);
+            ok = clockOnly ? setClock(line + 6) : store(line);
         }
         memset(line, 0, sizeof line);
         n = 0;
-        const char *reply = ok ? "DESK_OK\n" : "DESK_ERROR\n";
+        const char *reply = ok ? (clockOnly ? "CLOCK_OK\n" : "DESK_OK\n") : "DESK_ERROR\n";
         usb_serial_jtag_write_bytes(reply, strlen(reply), pdMS_TO_TICKS(500));
-        if (ok) {
+        if (ok && !clockOnly) {
             vTaskDelay(pdMS_TO_TICKS(800));
             esp_restart();
         }
@@ -107,6 +140,7 @@ static void reconnect(void *) {
 }
 void setup() {
     ESP_ERROR_CHECK(nvs_flash_init());
+    history::init();
     nvs_handle_t h;
     if (nvs_open("desk", NVS_READONLY, &h) == ESP_OK) {
         size_t size = sizeof cfg;
@@ -114,7 +148,7 @@ void setup() {
             cfg = {};
         nvs_close(h);
     }
-    if (xTaskCreate(console, "config", 6144, nullptr, 3, nullptr) != pdPASS)
+    if (xTaskCreate(console, "config", 8192, nullptr, 3, nullptr) != pdPASS)
         abort();
     if (!cfg.ssid[0])
         return;
@@ -134,16 +168,14 @@ void setup() {
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi));
     ESP_ERROR_CHECK(esp_wifi_start());
-    esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
-    esp_sntp_setservername(0, "pool.ntp.org");
-    esp_sntp_init();
+
     if (xTaskCreate(reconnect, "wifi-retry", 3072, nullptr, 2, nullptr) != pdPASS)
         abort();
 }
 
 int ask(char *pcm, int bytes, char *result, int capacity) {
     // HTTPS only. Do not follow redirects with a device credential.
-    if (!linkUp || !configured() || time(nullptr) < 1704067200)
+    if (!linkUp || !configured() || !clockSet() || !desk::trusted(time(nullptr)))
         return 0;
     esp_http_client_config_t h{};
     h.url = cfg.url;
@@ -151,13 +183,16 @@ int ask(char *pcm, int bytes, char *result, int capacity) {
     h.timeout_ms = 45000;
     h.crt_bundle_attach = esp_crt_bundle_attach;
     h.disable_auto_redirect = true;
-    bool rawAudio = false;
-    h.user_data = &rawAudio;
+    int format = 0;
+    bool keep = history::enabled();
+    h.user_data = &format;
     h.event_handler = [](esp_http_client_event_t *evt) -> esp_err_t {
         if (evt->event_id == HTTP_EVENT_ON_HEADER && evt->header_key && evt->header_value &&
             !strcasecmp(evt->header_key, "Content-Type")) {
-            *static_cast<bool *>(evt->user_data) =
-                !strcasecmp(evt->header_value, "application/octet-stream");
+            *static_cast<int *>(evt->user_data) =
+                !strcasecmp(evt->header_value, "application/octet-stream")   ? 1
+                : !strcasecmp(evt->header_value, "application/vnd.desk.pcm") ? 2
+                                                                             : 0;
         }
         return ESP_OK;
     };
@@ -167,6 +202,8 @@ int ask(char *pcm, int bytes, char *result, int capacity) {
     char auth[144];
     snprintf(auth, sizeof auth, "Bearer %s", cfg.token);
     auto transfer = [&]() -> int {
+        if (keep && esp_http_client_set_header(client, "X-Desk-History", "1"))
+            return 0;
         if (esp_http_client_set_header(client, "Authorization", auth) ||
             esp_http_client_set_header(client, "Content-Type", "application/octet-stream") ||
             esp_http_client_open(client, bytes))
@@ -179,8 +216,23 @@ int ask(char *pcm, int bytes, char *result, int capacity) {
             n += w;
         }
         int64_t total = esp_http_client_fetch_headers(client);
-        if (!rawAudio || esp_http_client_get_status_code(client) != 200 || total <= 0 ||
-            total > capacity || total % 2)
+        if (!format || esp_http_client_get_status_code(client) != 200 || total <= 0 ||
+            total > capacity + 770)
+            return 0;
+        char entry[768]{};
+        int length = 0;
+        if (format == 2) {
+            unsigned char prefix[2];
+            if (!keep || total < 4 ||
+                esp_http_client_read_response(client, reinterpret_cast<char *>(prefix), 2) != 2)
+                return 0;
+            length = prefix[0] * 256 + prefix[1];
+            if (length <= 0 || length > 768 || length + 2 >= total ||
+                esp_http_client_read_response(client, entry, length) != length)
+                return 0;
+            total -= 2 + length;
+        }
+        if (total % 2 || total > capacity)
             return 0;
         int used = 0;
         while (used < total) {
@@ -189,7 +241,11 @@ int ask(char *pcm, int bytes, char *result, int capacity) {
                 return 0;
             used += n;
         }
-        return esp_http_client_is_complete_data_received(client) ? used : 0;
+        if (!esp_http_client_is_complete_data_received(client))
+            return 0;
+        if (length)
+            history::remember(entry, length);
+        return used;
     };
     int size = transfer();
     esp_http_client_cleanup(client);

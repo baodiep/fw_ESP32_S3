@@ -57,3 +57,22 @@ class VoiceTest(unittest.TestCase):
     def test_missing_key(self):
         del os.environ['DEVICE_TOKEN']
         self.assertEqual(self.client.post('/ask', headers=self.headers, content=bytes(32000)).status_code,503)
+
+    def test_optional_history(self):
+        headers = dict(self.headers, **{'x-desk-history': '1'})
+        r = self.client.post('/ask', headers=headers, content=bytes(32000))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.headers['content-type'], 'application/vnd.desk.pcm')
+        n = int.from_bytes(r.content[:2], 'big')
+        record = json.loads(r.content[2:2+n])
+        self.assertEqual(record['q'], 'Xin chào')
+        self.assertEqual(record['a'], 'Chào bạn.')
+        self.assertEqual(r.content[2+n:], bytes(16000))
+
+    def test_excerpt_limit(self):
+        for text in ('Đây là tiếng Việt', '🕒', '\\', '\n\t\r', '"'):
+            record = server.excerpt(text*2000, text*3000)
+            self.assertLessEqual(len(record), 770)
+            self.assertEqual(len(record)-2, int.from_bytes(record[:2], 'big'))
+            self.assertNotIn(b'\n', record)
+            self.assertIn('utc', json.loads(record[2:]))

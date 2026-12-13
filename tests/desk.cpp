@@ -24,16 +24,6 @@ int main() {
         assert(gap == 29 || gap == 30);
         assert(b.month == (b.leap ? a.month : a.month % 12 + 1));
     }
-    Timer t;
-    assert(!t.tick(1));
-    t.set(1234, 60);
-    assert(t.remaining(1234) == 60 && t.remaining(61233) == 1);
-    assert(!t.tick(61233) && t.tick(61234) && t.ringing && !t.tick(62000));
-    t.set(62000, 0);
-    assert(!t.ringing && !t.deadline);
-    t.set(65000, 600);
-    t.set(66000, 0);
-    assert(!t.tick(999999));
     assert(hit(32, 190) == Key::Minus && hit(240, 215) == Key::Plus);
     assert(hit(342, 219) == Key::Start && hit(280, 280) == Key::Ask && hit(0, 0) == Key::None);
     uint16_t src[fnk::count], dst[fnk::count];

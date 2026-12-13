@@ -5,10 +5,11 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SIZE = 16 * 1024 * 1024
-NAME = 'FNK0104N-ST77922-v0.1.0.bin'
+NAME = 'FNK0104N-ST77922-v0.2.0.bin'
 
 
 def verify():
@@ -22,7 +23,18 @@ def verify():
     return image
 
 
-def flash(port):
+APP = 0x10000
+
+
+def compatible(backup, new):
+    # ESP-IDF app descriptor follows the image and first segment headers.
+    name = APP + 80
+    return (len(backup) == SIZE and backup[APP] == 0xe9
+            and backup[name:name+32].split(b'\0')[0] == b'fw_ESP32_S3'
+            and backup[0x8000:0x9000] == new[0x8000:0x9000])
+
+
+def flash(port, upgrade=False):
     image = verify()
     def run(*args):
         result = subprocess.run([sys.executable, '-m', 'esptool', '--chip', 'esp32s3',
@@ -43,14 +55,30 @@ def flash(port):
     if backup.stat().st_size != SIZE:
         sys.exit("Sao lưu chưa đủ 16 MB. Đã dừng trước khi ghi.")
     print('Bản sao cục bộ', backup)
+    data = image.read_bytes()
+    is_ours = compatible(backup.read_bytes(), data)
+    if upgrade and not is_ours:
+        sys.exit("Chưa xác nhận được firmware và bảng phân vùng tương thích. Không ghi Flash.")
+    if is_ours:
+        print("Nâng cấp ứng dụng. Giữ cấu hình và lịch hẹn trên Flash.")
+    else:
+        print("Cài mới. Cấu hình và dữ liệu cũ trong vùng được nạp sẽ bị thay thế.")
     if input('Xác nhận đúng FNK0104N ST77922. Gõ NAP để thay firmware hiện có: ').strip() != 'NAP':
         sys.exit("Đã hủy. Firmware cũ vẫn còn.")
-    run('write_flash', '0x0', image)
-    run('verify_flash', '0x0', image)
+    with tempfile.TemporaryDirectory() as tmp:
+        offset = '0x0'
+        if is_ours:
+            image = Path(tmp) / 'app.bin'
+            image.write_bytes(data[APP:])
+            offset = hex(APP)
+        run('write_flash', offset, image)
+        run('verify_flash', offset, image)
     print("Đã xác minh dữ liệu sau khi nạp. Thả BOOT rồi bấm RESET.")
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('port', help='COM5 hoặc /dev/ttyACM0')
-    flash(parser.parse_args().port)
+    parser.add_argument('--upgrade', action='store_true', help='Chỉ cho phép cập nhật giữ NVS')
+    args = parser.parse_args()
+    flash(args.port, args.upgrade)

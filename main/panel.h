@@ -8,13 +8,13 @@ inline void rotate(const uint16_t *src, uint16_t *dst) {
         for (int y = 0; y < rows; y++)
             dst[x * rows + rows - 1 - y] = src[y * 480 + x];
 }
-inline desk::Key decode(const uint8_t *p, unsigned points) {
+inline desk::Key decode(const uint8_t *p, unsigned points, desk::Page page = desk::Page::Home) {
     for (unsigned n = 0; n < points; n++, p += 7) {
         if (!(p[0] & 0x80))
             continue;
         int px = ((p[0] & 63) << 8) | p[1], py = ((p[2] & 63) << 8) | p[3];
         if (px < 320 && py < 480)
-            return desk::hit(py, 319 - px);
+            return desk::hit(py, 319 - px, page);
     }
     return desk::Key::None;
 }

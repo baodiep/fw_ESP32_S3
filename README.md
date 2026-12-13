@@ -1,10 +1,18 @@
 # fw_ESP32_S3 · Freenove FNK0104N
 
-Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch**. Phiên bản 0.1.0 dùng ESP-IDF 5.5.2 và C++.
+Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch**. Phiên bản 0.2.0 dùng ESP-IDF 5.5.2 và C++.
 
 > Đã biên dịch cho ESP32-S3 và kiểm tra tệp nạp. Chưa nạp trên bo vật lý hoặc gọi dịch vụ AI thật. Chỉ sử dụng sau khi xác nhận đúng mã FNK0104N, ST77922 và Flash 16 MB.
 
 ![Giao diện mô phỏng 480×320 khi đã cấu hình API](docs/screen.png)
+
+## Có gì mới trong v0.2.0?
+
+**Hẹn giờ tự tiếp tục sau khi bật lại và đồng bộ giờ.** Máy lưu thời điểm kết thúc trên Flash. Nếu đã quá hạn, màn hình báo lỡ hẹn. Có thể lấy giờ từ máy tính qua USB khi không có mạng. Máy không thể báo khi mất nguồn hoàn toàn.
+
+[Hướng dẫn khôi phục, cài báo thức và đồng bộ USB](docs/RECOVERY.md)
+
+![Danh sách báo thức và cài đặt](docs/menu.png)
 
 ## Sử dụng
 
@@ -15,7 +23,17 @@ Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch
 | Thử mic và loa | Khi chưa có URL API, giữ nút trên màn hình hoặc BOOT rồi nói và thả để nghe lại. Xử lý tại chỗ, không cần Wi-Fi |
 | Hỏi AI | Khi đã cấu hình, giữ nút Giữ để hỏi AI hoặc BOOT, đợi báo đang nghe rồi nói. Thả để gửi. Tự kết thúc sau 12 giây, phát câu trả lời tối đa 45 giây |
 
-Giờ và lịch cần đồng bộ lại sau khi mất nguồn. Hẹn giờ là bộ đếm lùi một lần trong RAM, độc lập với thay đổi giờ hệ thống. Bản này chưa có báo thức lặp, OTA hay kích hoạt bằng từ khóa.
+Trong **Cài đặt**, có thể đặt ba báo thức theo từng ngày trong tuần, chỉnh độ sáng, âm lượng và giao diện sáng/tối. Lịch sử hỏi đáp tùy chọn mặc định tắt. Chưa hỗ trợ OTA và kích hoạt bằng từ khóa.
+
+## Nâng cấp từ v0.1.0 hoặc cài lại v0.2.0
+
+Tải và giải nén kho mới. Dùng Python và esptool 4.x như phần dưới, thay COM5 theo máy. Lệnh này chỉ cho phép nâng cấp khi bản sao Flash cho thấy đúng ứng dụng và bảng phân vùng khớp. Công cụ sao lưu rồi ghi riêng ứng dụng tại 0x10000 để giữ vùng NVS, bao gồm Wi-Fi và API. Không thể khôi phục hẹn đếm ngược vốn chỉ có trong RAM ở v0.1.0.
+
+```powershell
+.\.venv\Scripts\python.exe tools\flash.py COM5 --upgrade
+```
+
+Không nạp trực tiếp ảnh gộp ở 0x0 nếu cần giữ cấu hình cũ.
 
 ## Nạp trên Windows 11
 
@@ -29,7 +47,7 @@ py -m venv .venv
 .\.venv\Scripts\python.exe tools\flash.py COM5
 ```
 
-3. Công cụ kiểm tra SHA-256, dung lượng Flash và sao lưu 16 MB vào `backups` trước khi đề nghị nhập `NAP`. Thao tác ghi thay firmware và cấu hình hiện có. Không ngắt USB. Công cụ kiểm tra lại dữ liệu đã ghi. Nếu bo dùng Secure Boot hoặc Flash Encryption, dừng và đối chiếu với nhà sản xuất. Giữ bản sao ngoài Git vì có thể chứa dữ liệu riêng.
+3. Công cụ kiểm tra SHA-256, dung lượng Flash và sao lưu 16 MB vào `backups` trước khi đề nghị nhập `NAP`. Khi cài mới, thao tác ghi thay firmware và cấu hình hiện có. Nếu phát hiện bản fw_ESP32_S3 cùng bảng phân vùng, công cụ tự chuyển sang chế độ nâng cấp giữ NVS. Không ngắt USB. Công cụ kiểm tra lại dữ liệu đã ghi. Nếu bo dùng Secure Boot hoặc Flash Encryption, dừng và đối chiếu với nhà sản xuất. Giữ bản sao ngoài Git vì có thể chứa dữ liệu riêng.
 4. Sau khi nạp, bấm RESET, thử mic và loa. Đặt hẹn một phút để kiểm tra âm báo. Nếu cảm ứng không đúng vị trí, ghi lại vị trí đã chạm và phản hồi thực tế.
 5. Cấu hình Wi-Fi, nhập URL và token thiết bị nếu có. Có thể để URL trống để dùng đồng hồ và thử mic trước. Kiểm tra lại số COM sau khi khởi động.
 
@@ -41,7 +59,7 @@ Thiết bị lưu thông tin vào NVS rồi tự khởi động lại. NVS bản
 
 ## Tệp nạp và khôi phục
 
-- [FNK0104N-ST77922-v0.1.0.bin](dist/FNK0104N-ST77922-v0.1.0.bin) là ảnh gộp gồm bootloader, bảng phân vùng và ứng dụng, dùng địa chỉ **0x0**. [Đối chiếu SHA-256](dist/SHA256SUMS).
+- [FNK0104N-ST77922-v0.2.0.bin](dist/FNK0104N-ST77922-v0.2.0.bin) là ảnh gộp gồm bootloader, bảng phân vùng và ứng dụng, dùng địa chỉ **0x0**. [Đối chiếu SHA-256](dist/SHA256SUMS).
 - Nếu muốn khôi phục, dùng đúng tệp sao lưu của chính bo đó, thay tên tệp và COM thực tế. Lệnh sau ghi lại toàn bộ Flash.
 
 ```powershell
@@ -54,10 +72,11 @@ Trong ESP-IDF 5.5.2 đã kích hoạt, chạy `idf.py build`. ESP-IDF sẽ tải
 
 ```bash
 g++ -std=c++17 -I main tests/desk.cpp -o /tmp/test-desk && /tmp/test-desk
+g++ -std=c++17 -I main tests/schedule.cpp -o /tmp/test-schedule && /tmp/test-schedule
 g++ -std=c++17 -I main tests/screen.cpp main/ui.cpp -o /tmp/screen && /tmp/screen
 ffmpeg -v error -y -f rawvideo -pix_fmt rgb565be -s 480x320 -i screen.raw preview.png
 python -m pip install -r gateway/requirements.txt
 python -m unittest discover -s tests -v
 ```
 
-Đã kiểm tra các mốc Tết, Trung thu, tháng nhuận, khoảng cách giữa các ngày đầu tháng, bộ đếm, biến đổi tọa độ 480×320, kết xuất giao diện và luồng giọng nói mô phỏng. Cần kiểm tra độ sáng, màu, độ nhạy cảm ứng, mức âm mic và loa trên bo thật. Xem [thông số và nguồn tham chiếu](docs/HARDWARE.md).
+Đã kiểm tra các mốc Tết, Trung thu, tháng nhuận, khoảng cách giữa các ngày đầu tháng, mô phỏng khởi động lại, báo thức lặp, hẹn bị lỡ, nâng cấp giữ NVS, biến đổi tọa độ 480×320, kết xuất giao diện và luồng giọng nói mô phỏng. Cần kiểm tra độ sáng, màu, độ nhạy cảm ứng, mức âm mic và loa trên bo thật. Xem [thông số và nguồn tham chiếu](docs/HARDWARE.md).

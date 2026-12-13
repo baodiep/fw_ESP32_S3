@@ -2,6 +2,8 @@
 import asyncio
 import hmac
 import io
+import json
+import time
 import os
 import wave
 
@@ -81,7 +83,20 @@ async def pipeline(pcm):
         speech = await send("TTS", "audio/speech", json={
             'model': os.environ['TTS_MODEL'], 'voice': os.environ['TTS_VOICE'],
             'input': answer[:700], 'response_format': 'wav'})
-        return await convert(speech.content)
+        return await convert(speech.content), question, answer
+
+
+def excerpt(question, answer):
+    # Bound the size by encoded bytes, including JSON escapes.
+    def clipped(value, budget):
+        value = ' '.join(value.split())
+        while len(json.dumps(value, ensure_ascii=False).encode()) > budget:
+            value = value[:max(0, len(value) * 9 // 10)]
+        return value
+
+    text = json.dumps({'utc': int(time.time()), 'q': clipped(question[:2000], 232),
+                       'a': clipped(answer[:700], 472)}, ensure_ascii=False).encode()
+    return len(text).to_bytes(2, 'big') + text
 
 
 @app.post('/ask')
@@ -106,7 +121,7 @@ async def ask(request: Request):
                     data.extend(part)
                 if len(data) < 8000 or len(data)%2:
                     raise HTTPException(422)
-                result = await pipeline(bytes(data))
+                result, question, answer = await pipeline(bytes(data))
         except HTTPException:
             raise
         except TimeoutError:
@@ -114,5 +129,9 @@ async def ask(request: Request):
         except Exception:
             # Never include the transcript, URL or provider response in errors.
             raise HTTPException(502, "Check gateway services") from None
-    return Response(result, media_type='application/octet-stream',
+    media = 'application/octet-stream'
+    if request.headers.get('x-desk-history') == '1':
+        result = excerpt(question, answer) + result
+        media = 'application/vnd.desk.pcm'
+    return Response(result, media_type=media,
                     headers={'Cache-Control': 'no-store'})

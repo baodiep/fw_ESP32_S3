@@ -5,7 +5,7 @@ Mục tiêu là **3,5 inch ST77922 Touch**, ESP32-S3, Flash 16 MB, PSRAM Octal 8
 | Chức năng | GPIO | Ghi chú |
 | --- | --- | --- |
 | ST77922 QSPI | CLK 12, CS 10, D0 11, D1 13, D2 14, D3 9 | SPI2, mode 0, 40 MHz |
-| Đèn nền | 41 | Mức cao bật |
+| Đèn nền | 41 | PWM 5 kHz, mức cao bật |
 | I²C chung | SDA 38, SCL 39 | Cảm ứng 0x55, ES8311 0x18 theo địa chỉ 7 bit |
 | Cảm ứng ST77922 | RESET 48, INT 47 | Đọc trạng thái bằng I²C, xoay tọa độ đồng bộ với LCD |
 | ES8311 | MCLK 17, BCLK 18, WS 21 | PCM mono 16 bit, 16 kHz |
@@ -14,7 +14,7 @@ Mục tiêu là **3,5 inch ST77922 Touch**, ESP32-S3, Flash 16 MB, PSRAM Octal 8
 | BOOT | 0 | Giữ khi máy đã khởi động để nói |
 | USB | D− 19, D+ 20 | Nạp và cấu hình qua USB Serial/JTAG |
 
-Chưa thấy RTC rời trong sơ đồ 3,5 inch. Sau khi mất nguồn, cần kết nối Wi-Fi và lấy lại giờ qua SNTP. Khi mất mạng nhưng vẫn có điện, đồng hồ hệ thống và hẹn giờ tiếp tục chạy. Firmware không điều khiển thẻ SD, LED RGB hay pin.
+Chưa thấy RTC rời trong sơ đồ 3,5 inch. Sau khi mất nguồn, cần lấy lại giờ qua SNTP hoặc USB. Khi mất mạng nhưng vẫn có điện, đồng hồ hệ thống và hẹn giờ tiếp tục chạy. Firmware không điều khiển thẻ SD, LED RGB hay pin.
 
 ## Nguồn đối chiếu
 

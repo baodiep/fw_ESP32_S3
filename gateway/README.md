@@ -22,8 +22,8 @@ python3 -c "import secrets; print(secrets.token_urlsafe(32))"
 URL gốc bao gồm tiền tố phiên bản nếu dịch vụ yêu cầu, ví dụ `https://api.example.org/v1`. Gateway tự nối đường dẫn ở bảng trên. Chỉ dùng HTTP cho đường truyền nội bộ tin cậy. Trong Docker, localhost trỏ vào container. Các trường KEY chỉ để trống nếu dịch vụ nội bộ không yêu cầu xác thực. Khi dùng nhà cung cấp bên ngoài, âm thanh hoặc văn bản tương ứng sẽ được gửi đến nhà cung cấp đó.
 
 ```bash
-docker build -t fnk-voice:0.1 gateway
-docker run -d --restart unless-stopped --name fnk-voice --env-file gateway/.env -p 127.0.0.1:8088:8080 fnk-voice:0.1
+docker build -t fnk-voice:0.2 gateway
+docker run -d --restart unless-stopped --name fnk-voice --env-file gateway/.env -p 127.0.0.1:8088:8080 fnk-voice:0.2
 ```
 
 Thêm đoạn sau vào khối server HTTPS của Nginx dùng tên miền của anh và chứng chỉ hợp lệ. Chỉ mở cho mạng cần thiết. Thay đổi cổng nếu đang có dịch vụ khác sử dụng.
@@ -50,3 +50,7 @@ Nhập URL dạng `https://voice.example.org/ask` vào công cụ USB. Thiết b
 - Gateway không ghi âm thanh hay nội dung hội thoại vào tệp. Giữ tệp .env ở máy chủ, tránh bật log nội dung request trên reverse proxy.
 
 Kiểm thử cục bộ cần Python 3.11 trở lên, các gói trong requirements.txt và lệnh ffmpeg. Chạy `python -m unittest discover -s tests -v` từ thư mục gốc sau khi cài các gói. Bộ kiểm thử dùng dịch vụ giả lập.
+
+## Lịch sử văn bản từ v0.2.0
+
+Chỉ khi thiết bị bật tùy chọn và gửi header `X-Desk-History: 1`, gateway trả Content-Type `application/vnd.desk.pcm`. Hai byte đầu là độ dài JSON theo thứ tự big-endian, tiếp theo là tối đa 768 byte JSON UTF-8 với các trường utc, q, a và cuối cùng là PCM như trên. Nội dung được rút gọn trước khi gửi, gateway không ghi lịch sử ra đĩa. Máy khách cũ vẫn nhận PCM thuần. Xem [các lệnh USB](../docs/RECOVERY.md).

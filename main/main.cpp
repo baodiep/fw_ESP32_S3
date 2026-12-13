@@ -1,5 +1,6 @@
 #include "board.h"
 #include "network.h"
+#include "storage.h"
 #include "esp_timer.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
@@ -19,6 +20,7 @@ TaskHandle_t recorder;
 char *question, *answer;
 int answerSize;
 bool sound;
+std::atomic_int requestedVolume{55};
 int64_t ms() {
     return esp_timer_get_time() / 1000;
 }
@@ -62,9 +64,15 @@ void record(void *) {
 void speaker(void *) {
     // This task is the sole writer to I2S. Timers work during an HTTPS request.
     int16_t beep[320];
+    int applied = 55;
     for (int i = 0; i < 320; i++)
         beep[i] = i % 20 < 10 ? 3400 : -3400;
     for (;;) {
+        int wanted = requestedVolume.load();
+        if (applied != wanted) {
+            board::volume(wanted);
+            applied = wanted;
+        }
         if (alarmOn) {
             if (state == Voice::Playing)
                 state = Voice::Idle;
@@ -117,53 +125,55 @@ extern "C" void app_main() {
     }
     if (!sound)
         ESP_LOGW("desk", "Audio unavailable, visual timer active");
+    Schedule schedule{};
+    const bool readable = storage::load(schedule);
     Screen view{};
+    view.noStorage = !readable;
     view.echo = !net::configured();
-    Timer timer;
+    view.minutes = schedule.data.minutes;
     Key last = Key::None, candidate = Key::None;
-    int64_t since = 0, changed = 0, ringStart = 0;
+    int64_t since = 0, changed = 0, retry = 0;
     time_t previous = -1;
+    int brightness = -1;
     bool bootReady = false;
     for (;;) {
         int64_t now = ms();
+        time_t epoch = time(nullptr);
+        if (!net::clockSet() || !trusted(epoch))
+            epoch = 0;
         bool redraw = false;
-
-        if (timer.tick(now)) {
+        if (schedule.advance(now, epoch)) {
             ++generation;
-            alarmOn = true;
-            ringStart = now;
             pressed = false;
             redraw = true;
         }
-        if (timer.ringing && now - ringStart >= 60000) {
-            alarmOn = false;
-            timer.set(now, 0);
-            redraw = true;
-        }
+        auto &data = schedule.data;
         if (!board::held())
             bootReady = true;
-        Key k = bootReady && board::held() ? Key::Ask : board::touch();
+        Key k = bootReady && board::held() ? Key::Ask : board::touch(view.visible());
         if (k != candidate) {
             candidate = k;
             since = now;
         }
         if (k != last && now - since >= 30) {
-            pressed = k == Key::Ask && !timer.ringing;
+            pressed = k == Key::Ask && !data.ringing && !data.missed;
             if (last == Key::None && k != Key::None) {
-                if (timer.ringing) {
-                    alarmOn = false;
-                    timer.set(now, 0);
-                } else if (k == Key::Ask)
+                if (data.ringing || data.missed)
+                    schedule.dismiss();
+                else if (k == Key::Ask)
                     ask();
-                else if (k == Key::Start)
-                    timer.set(now, timer.deadline ? 0 : view.minutes * 60);
-                else if (!timer.deadline)
-                    view.minutes = std::clamp(view.minutes + (k == Key::Plus ? 1 : -1), 1, 120);
+                else
+                    navigate(view, schedule, k, now, epoch);
                 redraw = true;
             }
             last = k;
         }
-        time_t epoch = time(nullptr);
+        alarmOn = data.ringing != 0;
+        if (schedule.dirty && readable && now >= retry) {
+            view.noStorage = !storage::commit(schedule);
+            retry = view.noStorage ? now + 10000 : 0;
+            redraw = true;
+        }
         auto v = state.load();
         if (view.voice != v) {
             view.voice = v;
@@ -172,13 +182,26 @@ extern "C" void app_main() {
         }
         if (v >= Voice::Failed && now - changed >= 3000)
             state.compare_exchange_strong(v, Voice::Idle);
-        int left = timer.remaining(now);
-        if (redraw || epoch != previous || view.online != net::connected() || view.seconds != left) {
+        int left = schedule.remaining(now);
+        if (redraw || epoch != previous || view.online != net::connected() || view.seconds != left ||
+            view.ringing != data.ringing || view.missed != data.missed ||
+            view.pending != schedule.pending()) {
             view.online = net::connected();
+            view.clockReady = epoch != 0;
             localtime_r(&epoch, &view.now);
+            view.info = data;
             view.seconds = left;
-            view.ringing = timer.ringing;
+            view.pending = schedule.pending();
+            view.localOnly = data.deadline == -1;
+            view.ringing = data.ringing;
+            view.missed = data.missed;
+            const auto &opts = view.visible() == Page::Options ? view.choices : data.options;
+            requestedVolume = opts.volume;
             board::show(view);
+            if (brightness != opts.brightness) {
+                brightness = opts.brightness;
+                board::brightness(brightness);
+            }
             previous = epoch;
         }
         pauseMs(12);
