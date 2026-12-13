@@ -1,0 +1,15 @@
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+.env*
+!.env.example
+*.pem
+*.key
+__pycache__/
+.venv/
+*.log
+.vscode/
+screen.raw
+backups/
+*.backup.bin
