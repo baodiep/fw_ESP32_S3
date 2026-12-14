@@ -26,15 +26,31 @@ def wav(pcm):
     return buf.getvalue()
 
 
-async def convert(waveform):
-    # Only WAV over stdin, no filenames or media URLs from the provider.
+def audio_format(audio):
+    if audio[:4] == b'RIFF' and audio[8:12] == b'WAVE':
+        return 'wav'
+    if len(audio) >= 10 and audio[:3] == b'ID3':
+        return 'mp3'
+    # MP3 streams can start with an MPEG Layer III frame instead of an ID3 tag.
+    if len(audio) >= 4 and audio[0] == 0xff and (audio[1] & 0xe6) == 0xe2:
+        version = (audio[1] >> 3) & 3
+        bit_rate = audio[2] >> 4
+        sample_rate = (audio[2] >> 2) & 3
+        if version != 1 and 0 < bit_rate < 15 and sample_rate != 3:
+            return 'mp3'
+    raise ValueError("Unsupported audio format")
+
+
+async def convert(audio):
+    # Allow only explicit WAV/MP3 demuxers over stdin, never provider URLs.
+    fmt = audio_format(audio)
     proc = await asyncio.create_subprocess_exec(
-        'ffmpeg', '-v', 'error', '-protocol_whitelist', 'pipe', '-f', 'wav',
+        'ffmpeg', '-v', 'error', '-protocol_whitelist', 'pipe', '-f', fmt,
         '-i', 'pipe:0', '-t', '45', '-ac', '1', '-ar', str(rate), '-f', 's16le', 'pipe:1',
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL)
     try:
-        result, _ = await asyncio.wait_for(proc.communicate(waveform), timeout=5)
+        result, _ = await asyncio.wait_for(proc.communicate(audio), timeout=5)
     finally:
         if proc.returncode is None:
             proc.kill()

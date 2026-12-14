@@ -17,9 +17,11 @@ python3 -c "import secrets; print(secrets.token_urlsafe(32))"
 | DEVICE_TOKEN | Chuỗi ngẫu nhiên vừa tạo, dùng chung với ESP32. Dài 24–128 ký tự ASCII |
 | STT_BASE_URL, STT_MODEL, STT_KEY | URL gốc API nhận giọng nói, tên model và khóa. Hỗ trợ POST /audio/transcriptions với file WAV, trả JSON có trường text |
 | CHAT_BASE_URL, CHAT_MODEL, CHAT_KEY | URL gốc của 9Router hoặc API tương thích OpenAI, mã model đã cấu hình và khóa. Hỗ trợ POST /chat/completions |
-| TTS_BASE_URL, TTS_MODEL, TTS_KEY, TTS_VOICE | URL gốc tổng hợp giọng, tên model, khóa và mã giọng tiếng Việt. Hỗ trợ POST /audio/speech trả WAV |
+| TTS_BASE_URL, TTS_MODEL, TTS_KEY, TTS_VOICE | URL gốc tổng hợp giọng, tên model, khóa và mã giọng tiếng Việt. Hỗ trợ POST /audio/speech trả dữ liệu âm thanh WAV hoặc MP3 trực tiếp (không nhận JSON/base64) |
 
 URL gốc bao gồm tiền tố phiên bản nếu dịch vụ yêu cầu, ví dụ `https://api.example.org/v1`. Gateway tự nối đường dẫn ở bảng trên. Chỉ dùng HTTP cho đường truyền nội bộ tin cậy. Trong Docker, localhost trỏ vào container. Các trường KEY chỉ để trống nếu dịch vụ nội bộ không yêu cầu xác thực. Khi dùng nhà cung cấp bên ngoài, âm thanh hoặc văn bản tương ứng sẽ được gửi đến nhà cung cấp đó.
+
+Gateway vẫn yêu cầu WAV để tương thích các dịch vụ cũ. Nếu TTS trả MP3 mặc định như 9Router, gateway tự nhận dạng và chuyển sang PCM 16 kHz mono cho ESP32. Không đổi cấu hình thiết bị hay nạp lại firmware cho thay đổi này.
 
 ```bash
 docker build -t fnk-voice:0.2 gateway
