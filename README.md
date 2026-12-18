@@ -33,7 +33,7 @@ Trong **Cài đặt**, có thể đặt ba báo thức theo từng ngày trong t
 
 ## Nâng cấp từ v0.1.0, v0.2.0 hoặc cài lại v0.3.0
 
-Tải và giải nén kho mới. Dùng Python và esptool 4.x như phần dưới, thay COM5 theo máy. Lệnh này chỉ cho phép nâng cấp khi bản sao Flash cho thấy đúng ứng dụng và bảng phân vùng khớp. Công cụ sao lưu rồi ghi riêng ứng dụng tại 0x10000 để giữ vùng NVS, bao gồm Wi-Fi và API. Không thể khôi phục hẹn đếm ngược vốn chỉ có trong RAM ở v0.1.0.
+Tải và giải nén kho mới. Dùng Python và esptool 5.x như phần dưới, thay COM5 theo máy. Lệnh này chỉ cho phép nâng cấp khi bản sao Flash cho thấy đúng ứng dụng và bảng phân vùng khớp. Công cụ sao lưu rồi ghi riêng ứng dụng tại 0x10000 để giữ vùng NVS, bao gồm Wi-Fi và API. Không thể khôi phục hẹn đếm ngược vốn chỉ có trong RAM ở v0.1.0.
 
 ```powershell
 .\.venv\Scripts\python.exe tools\flash.py COM5 --upgrade
@@ -48,12 +48,12 @@ Không nạp trực tiếp ảnh gộp ở 0x0 nếu cần giữ cấu hình cũ
 
 ```powershell
 py -m venv .venv
-.\.venv\Scripts\python.exe -m pip install "esptool>=4.8,<5" pyserial
+.\.venv\Scripts\python.exe -m pip install "esptool>=5,<6" pyserial
 .\.venv\Scripts\python.exe -m serial.tools.list_ports
 .\.venv\Scripts\python.exe tools\flash.py COM5
 ```
 
-3. Công cụ kiểm tra SHA-256, dung lượng Flash và sao lưu 16 MB vào `backups` trước khi đề nghị nhập `NAP`. Khi cài mới, thao tác ghi thay firmware và cấu hình hiện có. Nếu phát hiện bản fw_ESP32_S3 cùng bảng phân vùng, công cụ tự chuyển sang chế độ nâng cấp giữ NVS. Không ngắt USB. Công cụ kiểm tra lại dữ liệu đã ghi. Nếu bo dùng Secure Boot hoặc Flash Encryption, dừng và đối chiếu với nhà sản xuất. Giữ bản sao ngoài Git vì có thể chứa dữ liệu riêng.
+3. Công cụ kiểm tra SHA-256, dung lượng Flash và sao lưu 16 MB vào `backups`, đọc từng phần 1 MB và tự đọc lại phần lỗi trước khi đề nghị nhập `NAP`. Khi cài mới, thao tác ghi thay firmware và cấu hình hiện có. Nếu phát hiện bản fw_ESP32_S3 cùng bảng phân vùng, công cụ tự chuyển sang chế độ nâng cấp giữ NVS. Không ngắt USB. Công cụ kiểm tra lại dữ liệu đã ghi. Nếu bo dùng Secure Boot hoặc Flash Encryption, dừng và đối chiếu với nhà sản xuất. Giữ bản sao ngoài Git vì có thể chứa dữ liệu riêng.
 4. Sau khi nạp, bấm RESET, thử mic và loa. Đặt hẹn một phút để kiểm tra âm báo. Nếu cảm ứng không đúng vị trí, ghi lại vị trí đã chạm và phản hồi thực tế.
 5. Chọn Wi-Fi trên màn hình (Cài đặt → Wi-Fi) hoặc qua USB. Nhập URL và token thiết bị qua USB nếu có. Có thể để URL trống để dùng đồng hồ và thử mic trước. Kiểm tra lại số COM sau khi khởi động.
 
@@ -69,7 +69,7 @@ Thiết bị lưu thông tin vào NVS rồi tự khởi động lại. NVS bản
 - Nếu muốn khôi phục, dùng đúng tệp sao lưu của chính bo đó, thay tên tệp và COM thực tế. Lệnh sau ghi lại toàn bộ Flash.
 
 ```powershell
-.\.venv\Scripts\python.exe -m esptool --chip esp32s3 --port COM5 write_flash 0x0 .\backups\TEN_TEP.backup.bin
+.\.venv\Scripts\python.exe -m esptool --chip esp32s3 --port COM5 write-flash 0x0 .\backups\TEN_TEP.backup.bin
 ```
 
 ## Biên dịch và kiểm thử
