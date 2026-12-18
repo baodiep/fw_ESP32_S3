@@ -12,9 +12,6 @@ Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch
 
 Màn hình chính nói rõ lý do chưa có giờ: chưa cài Wi-Fi, đang kết nối hoặc đang lấy giờ. Máy lấy giờ từ pool.ntp.org, time.google.com và vn.pool.ntp.org. Không có Wi-Fi thì vẫn đặt giờ qua USB bằng `tools/clock.py`.
 
-![Chọn Wi-Fi](docs/wifi.png)
-![Nhập mật khẩu](docs/keys.png)
-
 ## Có gì trong v0.2.0?
 
 **Hẹn giờ tự tiếp tục sau khi bật lại và đồng bộ giờ.** Máy lưu thời điểm kết thúc trên Flash. Nếu đã quá hạn, màn hình báo lỡ hẹn. Có thể lấy giờ từ máy tính qua USB khi không có mạng. Máy không thể báo khi mất nguồn hoàn toàn.
