@@ -118,7 +118,7 @@ void draw(const desk::Screen &a, uint16_t *pixels, const unsigned char *font, si
              gold = light ? 0x95510b : 0xffcf7a, red = light ? 0xad3930 : 0xff967e;
     Canvas g{pixels, font, length, paper, ink};
     g.box(0, 0, 480, 320, 0, ink);
-    char s[110];
+    char s[200];
     auto button = [&](int x, int y, int w, int h, const char *caption, unsigned fill) {
         g.box(x, y, w, h, 12, fill);
         g.label(x + w / 2, y + h / 2, caption, fill == tile ? paper : ink, fill);
