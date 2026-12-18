@@ -74,7 +74,7 @@ Thiết bị lưu thông tin vào NVS rồi tự khởi động lại. NVS bản
 
 ## Tệp nạp và khôi phục
 
-- [FNK0104N-ST77922-v0.3.0.bin](dist/FNK0104N-ST77922-v0.3.0.bin) là ảnh gộp gồm bootloader, bảng phân vùng và ứng dụng, dùng địa chỉ **0x0**. [Đối chiếu SHA-256](dist/SHA256SUMS).
+- [FNK0104N-ST77922-v0.4.0.bin](dist/FNK0104N-ST77922-v0.4.0.bin) là ảnh gộp gồm bootloader, bảng phân vùng và ứng dụng, dùng địa chỉ **0x0**. [Đối chiếu SHA-256](dist/SHA256SUMS).
 - Nếu muốn khôi phục, dùng đúng tệp sao lưu của chính bo đó, thay tên tệp và COM thực tế. Lệnh sau ghi lại toàn bộ Flash.
 
 ```powershell
