@@ -44,6 +44,14 @@ enum class Page { Home, Menu, Alarm, Options, Alert, Wifi, Keys };
 enum class Link : uint8_t { Off, Connecting, Connected };
 enum class Outcome : uint8_t { None, Joining, Joined, WrongPassword, NotFound, Failed };
 enum class Action : uint8_t { None, Scan, Join };
+// Xiaozhi cloud: activation check, then a WebSocket per question.
+enum class Assistant : uint8_t { Off, Checking, NeedCode, Ready, Failed };
+struct Talk {
+    Assistant status{};
+    char code[12]{};    // six digits to enter on xiaozhi.me while NeedCode
+    char heard[160]{};  // what the server understood
+    char reply[240]{};  // the sentence being spoken
+};
 struct Network {
     char ssid[33]{};
     int8_t rssi{};
@@ -120,6 +128,7 @@ enum class Key {
     Space,
     Reveal,
     Connect,
+    Protocol,
     Char0 // Char0 + row * 10 + cell, rows 0-2
 };
 struct Screen {
@@ -135,7 +144,14 @@ struct Screen {
     WifiView wifi{};
     Entry entry{};
     Action action{};
+    Talk talk{};
     Page visible() const { return ringing || missed ? Page::Alert : page; }
+    bool xiaozhi() const { return info.options.protocol == 0; }
+    // While Xiaozhi answers, its text covers the timer row on Home.
+    bool chatting() const {
+        return xiaozhi() && (voice == Voice::Waiting || voice == Voice::Playing) &&
+               (talk.heard[0] || talk.reply[0]);
+    }
 };
 inline Key hit(int x, int y, Page page = Page::Home) {
     if (page == Page::Alert)
@@ -208,12 +224,16 @@ inline Key hit(int x, int y, Page page = Page::Home) {
         if (y >= 183 && y < 235)
             return Key(int(Key::Mon) + (x - 16) / 64);
     } else if (page == Page::Options) {
-        if (y >= 61 && y < 114)
+        // Four rows of 44 px from y = 52: volume, brightness, theme, assistant.
+        if (y < 52 || y >= 52 + 4 * 48 || (y - 52) % 48 >= 44)
+            return Key::None;
+        int r = (y - 52) / 48;
+        if (r == 0)
             return x >= 405 ? Key::Plus : x >= 245 && x < 304 ? Key::Minus : Key::None;
-        if (y >= 123 && y < 176)
+        if (r == 1)
             return x >= 405 ? Key::More : x >= 245 && x < 304 ? Key::Less : Key::None;
-        if (y >= 185 && y < 238 && x >= 245)
-            return Key::Toggle;
+        if (x >= 245)
+            return r == 2 ? Key::Toggle : Key::Protocol;
     }
     return Key::None;
 }
@@ -223,6 +243,8 @@ inline void navigate(Screen &v, Schedule &s, Key key, int64_t ms, int64_t epoch)
     if (key == Key::None)
         return;
     if (v.page == Page::Home) {
+        if (v.chatting() && key != Key::Menu)
+            return; // the timer buttons are hidden under the answer
         if (key == Key::Menu)
             v.page = Page::Menu;
         if (key == Key::Start)
@@ -332,6 +354,8 @@ inline void navigate(Screen &v, Schedule &s, Key key, int64_t ms, int64_t epoch)
             o.brightness = std::clamp(o.brightness + (key == Key::More ? 10 : -10), 10, 100);
         if (key == Key::Toggle)
             o.light ^= 1;
+        if (key == Key::Protocol)
+            o.protocol ^= 1;
         if (key == Key::Save) {
             if (!(o == s.data.options)) {
                 s.data.options = o;

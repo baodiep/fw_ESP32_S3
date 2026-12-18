@@ -1,12 +1,21 @@
 # fw_ESP32_S3 · Freenove FNK0104N
 
-Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch**. Phiên bản 0.3.0 dùng ESP-IDF 5.5.2 và C++.
+Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch**. Phiên bản 0.4.0 dùng ESP-IDF 5.5.2 và C++.
 
 > Đã biên dịch cho ESP32-S3 và kiểm tra tệp nạp. Chưa nạp trên bo vật lý hoặc gọi dịch vụ AI thật. Chỉ sử dụng sau khi xác nhận đúng mã FNK0104N, ST77922 và Flash 16 MB.
 
 ![Giao diện mô phỏng 480×320 khi đã cấu hình API](docs/screen.png)
 
-## Có gì mới trong v0.3.0?
+## Có gì mới trong v0.4.0?
+
+**Trò chuyện với trợ lý Xiaozhi.** Máy dùng server xiaozhi.me (`api.tenclass.net`) theo giao thức WebSocket của Xiaozhi: giọng nói mã hóa Opus 16 kHz, câu trả lời phát ngay khi về, câu bạn hỏi và câu trợ lý đang nói hiện trên màn hình. Giữ nút **Giữ để hỏi AI** hoặc BOOT, nói rồi thả.
+
+- **Chọn giao thức** trong **Cài đặt → Âm thanh, màn hình, AI → Trợ lý AI**: **Xiaozhi** (mặc định) hoặc **Custom (API riêng)**, là Voice Gateway cài qua USB như các bản trước. Chạm để đổi rồi **Lưu**.
+- **Kích hoạt:** máy nhận diện theo địa chỉ MAC. Thiết bị đã thêm trên xiaozhi.me dùng được ngay. Thiết bị mới hiện **Mã kích hoạt** 6 số trên màn hình chính; vào xiaozhi.me → Thêm thiết bị, nhập mã, máy tự kiểm tra lại mỗi 10 giây.
+- Trợ lý, giọng nói và mô hình chọn trên bảng điều khiển xiaozhi.me. Máy chưa cung cấp công cụ MCP (chỉnh âm lượng, hẹn giờ bằng giọng nói).
+- Font có đủ chữ cái tiếng Việt để hiện câu trả lời; biểu tượng cảm xúc được bỏ qua.
+
+## Có gì trong v0.3.0?
 
 **Chọn Wi-Fi ngay trên màn hình.** Vào **Cài đặt → Wi-Fi**, máy quét các mạng 2,4 GHz, hiện cường độ sóng và mạng đang dùng. Chạm tên mạng, nhập mật khẩu bằng bàn phím trên màn hình rồi chạm **Kết nối**. Mật khẩu hiện rõ để dễ kiểm tra, chạm **Ẩn** nếu cần che. Bàn phím có chữ hoa, chữ thường, số và đủ ký hiệu ASCII. Mạng ẩn nhập bằng nút **Nhập mạng ẩn**. Máy chỉ lưu mạng mới khi kết nối thành công. Nếu sai mật khẩu hoặc không thấy mạng, máy báo lỗi và quay lại mạng cũ. URL API và token giữ nguyên.
 
@@ -26,12 +35,12 @@ Màn hình chính nói rõ lý do chưa có giờ: chưa cài Wi-Fi, đang kết
 | --- | --- |
 | Giờ và lịch | Đồng bộ SNTP qua Wi-Fi 2,4 GHz, giờ Việt Nam UTC+7. Hiển thị thứ, ngày dương và ngày âm, kể cả tháng nhuận, từ 2024 đến 2099 |
 | Hẹn giờ | Chạm − hoặc + để đặt 1–120 phút, chạm Hẹn giờ để bắt đầu. Có thể hủy. Khi hết giờ chạm nút trên màn hình hoặc BOOT để tắt chuông, tự tắt sau 60 giây |
-| Thử mic và loa | Khi chưa có URL API, giữ nút trên màn hình hoặc BOOT rồi nói và thả để nghe lại. Xử lý tại chỗ, không cần Wi-Fi |
-| Hỏi AI | Khi đã cấu hình, giữ nút Giữ để hỏi AI hoặc BOOT, đợi báo đang nghe rồi nói. Thả để gửi. Tự kết thúc sau 12 giây, phát câu trả lời tối đa 45 giây |
+| Thử mic và loa | Khi chọn Custom mà chưa có URL API, giữ nút trên màn hình hoặc BOOT rồi nói và thả để nghe lại. Xử lý tại chỗ, không cần Wi-Fi |
+| Hỏi AI | Mặc định dùng Xiaozhi, cần Wi-Fi. Với Custom, khi đã cấu hình API, giữ nút Giữ để hỏi AI hoặc BOOT, đợi báo đang nghe rồi nói. Thả để gửi. Tự kết thúc sau 12 giây, phát câu trả lời tối đa 45 giây |
 
 Trong **Cài đặt**, có thể đặt ba báo thức theo từng ngày trong tuần, chỉnh độ sáng, âm lượng và giao diện sáng/tối. Lịch sử hỏi đáp tùy chọn mặc định tắt. Chưa hỗ trợ OTA và kích hoạt bằng từ khóa.
 
-## Nâng cấp từ v0.1.0, v0.2.0 hoặc cài lại v0.3.0
+## Nâng cấp từ v0.1.0–v0.3.0 hoặc cài lại v0.4.0
 
 Tải và giải nén kho mới. Dùng Python và esptool 5.x như phần dưới, thay COM5 theo máy. Lệnh này chỉ cho phép nâng cấp khi bản sao Flash cho thấy đúng ứng dụng và bảng phân vùng khớp. Công cụ sao lưu rồi ghi riêng ứng dụng tại 0x10000 để giữ vùng NVS, bao gồm Wi-Fi và API. Không thể khôi phục hẹn đếm ngược vốn chỉ có trong RAM ở v0.1.0.
 

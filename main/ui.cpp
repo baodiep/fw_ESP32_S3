@@ -99,6 +99,41 @@ struct Canvas {
             snprintf(out + strlen(out), cap - strlen(out), "%s", dots);
         }
     }
+    // Prints up to `lines` lines of word-wrapped text; the last one ends in
+    // "…" when the text does not fit.
+    void wrap(int x, int y, int width, const char *s, int lines, unsigned color, unsigned bg) {
+        char row[256];
+        for (int i = 0; i < lines && *s; ++i) {
+            while (*s == ' ')
+                ++s;
+            const char *end = nullptr;
+            for (const char *q = s;;) {
+                while (*q == ' ')
+                    ++q;
+                while (*q && *q != ' ')
+                    ++q;
+                size_t n = q - s;
+                if (n >= sizeof row)
+                    break;
+                memcpy(row, s, n);
+                row[n] = 0;
+                if (line(0, 0, row, 0, 0, 18, false) > width)
+                    break;
+                end = q;
+                if (!*q)
+                    break;
+            }
+            if (!end || (i == lines - 1 && *end)) {
+                fit(s, row, sizeof row, width, false);
+                line(x, y + i * 26, row, color, bg, 18, true);
+                return;
+            }
+            memcpy(row, s, end - s);
+            row[end - s] = 0;
+            line(x, y + i * 26, row, color, bg, 18, true);
+            s = end;
+        }
+    }
     void label(int cx, int cy, const char *s, unsigned color = 0xffffffff, unsigned bg = 0xffffffff,
                int size = 18) {
         if (color == 0xffffffff)
@@ -165,11 +200,11 @@ void draw(const desk::Screen &a, uint16_t *pixels, const unsigned char *font, si
                 g.label(139 + j * 35, y + 26, (alarm.days & (1 << j)) ? weekdays[j] : "-", paper, tile);
             g.label(412, y + 26, alarm.enabled ? "Bật" : "Tắt", alarm.enabled ? aqua : paper, tile);
         }
-        button(16, 241, 300, 52, "Âm lượng và màn hình", aqua);
+        button(16, 241, 300, 52, "Âm thanh, màn hình, AI", aqua);
         button(328, 241, 136, 52, "Wi-Fi", aqua);
         return;
     }
-    char name[120];
+    char name[256];
     if (a.page == Page::Wifi) {
         const auto &w = a.wifi;
         button(16, 8, 99, 44, "Về", tile);
@@ -294,17 +329,19 @@ void draw(const desk::Screen &a, uint16_t *pixels, const unsigned char *font, si
         return;
     }
     if (a.page == Page::Options) {
-        g.label(240, 30, "Âm lượng và màn hình");
+        g.label(240, 28, "Âm thanh, màn hình, AI");
         for (int j = 0; j <= 1; j++) {
-            int y = 61 + j * 62;
-            g.line(18, y + 13, j ? "Độ sáng" : "Âm lượng", paper, ink, 18, true);
-            button(245, y, 59, 53, "−", tile);
-            button(405, y, 59, 53, "+", tile);
+            int y = 52 + j * 48;
+            g.line(18, y + 9, j ? "Độ sáng" : "Âm lượng", paper, ink, 18, true);
+            button(245, y, 59, 44, "−", tile);
+            button(405, y, 59, 44, "+", tile);
             snprintf(s, sizeof s, "%d%%", j ? a.choices.brightness : a.choices.volume);
-            g.label(354, y + 26, s, a.choices.volume || j ? paper : red);
+            g.label(354, y + 22, s, a.choices.volume || j ? paper : red);
         }
-        g.line(18, 198, "Giao diện", paper, ink, 18, true);
-        button(245, 185, 219, 53, light ? "Sáng" : "Tối", tile);
+        g.line(18, 157, "Giao diện", paper, ink, 18, true);
+        button(245, 148, 219, 44, light ? "Sáng" : "Tối", tile);
+        g.line(18, 205, "Trợ lý AI", paper, ink, 18, true);
+        button(245, 196, 219, 44, a.choices.protocol ? "Custom (API riêng)" : "Xiaozhi", tile);
         foot();
         return;
     }
@@ -330,6 +367,10 @@ void draw(const desk::Screen &a, uint16_t *pixels, const unsigned char *font, si
     }
     if (a.noStorage)
         g.label(240, 146, "Lỗi Flash • Chưa lưu được thay đổi", red);
+    else if (a.xiaozhi() && a.talk.status == Assistant::NeedCode && a.talk.code[0]) {
+        snprintf(s, sizeof s, "Mã kích hoạt %s • Nhập ở xiaozhi.me", a.talk.code);
+        g.label(240, 146, s, gold);
+    }
     else if (a.pending)
         g.label(240, 146, "Chờ giờ từ Wi-Fi hoặc USB để khôi phục", gold);
     else if (a.localOnly)
@@ -345,7 +386,14 @@ void draw(const desk::Screen &a, uint16_t *pixels, const unsigned char *font, si
         g.label(240, 146, "Đã có Wi-Fi • Đang lấy giờ từ Internet", gold);
     else
         g.label(240, 146, "Đang kết nối Wi-Fi...", gold);
-    if (a.seconds || a.pending) {
+    if (a.chatting()) {
+        // Covers the date line and timer row until the answer ends.
+        g.box(16, 128, 448, 108, 12, tile);
+        snprintf(s, sizeof s, "Bạn: %s", a.talk.heard[0] ? a.talk.heard : "...");
+        g.fit(s, name, sizeof name, 420, false);
+        g.line(30, 136, name, gold, tile, 18, true);
+        g.wrap(30, 166, 420, a.talk.reply, 2, paper, tile);
+    } else if (a.seconds || a.pending) {
         g.box(16, 179, 245, 54, 12, tile);
         if (a.pending)
             snprintf(s, sizeof s, "Chờ đồng bộ");
@@ -364,6 +412,10 @@ void draw(const desk::Screen &a, uint16_t *pixels, const unsigned char *font, si
                                   "Đang trả lời",  "Lỗi kết nối hoặc âm thanh", "Giữ lâu hơn để hỏi",
                                   "Chưa có Wi-Fi", "Cài API qua USB",           "Kiểm tra mic và loa"};
     const char *caption = state[int(a.voice)];
+    if (a.xiaozhi() && a.voice == Voice::Setup)
+        caption = "Cần kích hoạt Xiaozhi";
+    if (a.xiaozhi() && a.voice == Voice::Idle && a.talk.status == Assistant::NeedCode)
+        caption = "Nhập mã trên xiaozhi.me";
     if (a.echo && a.voice == Voice::Idle)
         caption = "Giữ để thử mic và loa";
     if (a.echo && a.voice == Voice::Listening)

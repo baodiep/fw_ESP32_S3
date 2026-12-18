@@ -2,7 +2,7 @@ name: Build firmware
 
 on:
   push:
-    branches: [main, wifi-picker]
+    branches: [main, wifi-picker, xiaozhi]
     paths-ignore: ["dist/**", "**.md", "docs/**"]
   pull_request:
   workflow_dispatch:
@@ -11,8 +11,8 @@ permissions:
   contents: write
 
 env:
-  IMAGE: FNK0104N-ST77922-v0.3.0.bin
-  PRERELEASE: v0.3.0-rc1
+  IMAGE: FNK0104N-ST77922-v0.4.0.bin
+  PRERELEASE: v0.4.0-rc1
 
 jobs:
   build:
@@ -59,14 +59,15 @@ jobs:
             dist/${{ env.IMAGE }}
             dist/SHA256SUMS
             previews/*.png
+            dependencies.lock
 
       - name: Publish pre-release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/wifi-picker'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/xiaozhi'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.PRERELEASE }}
           target_commitish: ${{ github.sha }}
-          name: v0.3.0 (thử nghiệm) · Chọn Wi-Fi trên màn hình
+          name: v0.4.0 (thử nghiệm) · Trợ lý Xiaozhi
           prerelease: true
           overwrite_files: true
           body: |
@@ -75,5 +76,6 @@ jobs:
           files: |
             dist/${{ env.IMAGE }}
             dist/SHA256SUMS
-            previews/wifi.png
-            previews/keys.png
+            previews/options-custom.png
+            previews/activate.png
+            previews/chat.png

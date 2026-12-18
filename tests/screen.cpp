@@ -30,6 +30,23 @@ int main() {
     a.page = desk::Page::Options;
     a.choices.light = 1;
     render("options.raw");
+    a.choices.light = 0;
+    a.choices.protocol = 1;
+    render("options-custom.raw");
+    a.choices.protocol = 0;
+    a.page = desk::Page::Home;
+    a.talk.status = desk::Assistant::NeedCode;
+    snprintf(a.talk.code, sizeof a.talk.code, "482915");
+    render("activate.raw");
+    a.talk.status = desk::Assistant::Ready;
+    a.voice = desk::Voice::Playing;
+    snprintf(a.talk.heard, sizeof a.talk.heard, "Hôm nay thời tiết Hà Nội thế nào?");
+    snprintf(a.talk.reply, sizeof a.talk.reply,
+             "Hôm nay Hà Nội trời nhiều mây, nhiệt độ khoảng mười tám đến hai mươi ba độ, "
+             "chiều tối có thể có mưa phùn nhẹ, bạn nhớ mang theo áo khoác nhé.");
+    render("chat.raw");
+    a.voice = desk::Voice::Idle;
+    a.talk = {};
     a.page = desk::Page::Home;
     a.online = a.clockReady = false;
     a.pending = true;

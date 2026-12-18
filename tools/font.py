@@ -11,6 +11,14 @@ face = sys.argv[1] if len(sys.argv) > 1 else "DejaVuSans-Bold.ttf"
 
 chars = set("".join(chr(i) for i in range(32, 127)))
 chars.update(c for c in Path("main/ui.cpp").read_text(encoding="utf-8") if ord(c)>127)
+# Every Vietnamese letter, so Xiaozhi transcripts and answers render.
+vowels = "aăâeêioôơuưy"
+marks = "\u0300\u0301\u0309\u0303\u0323"
+import unicodedata
+for v in vowels + vowels.upper():
+    chars.add(v)
+    chars.update(unicodedata.normalize("NFC", v + m) for m in marks)
+chars.update("đĐ“”‘’–—…«»°·")
 out = bytearray()
 for size, alphabet in [(18, sorted(chars)), (76, "0123456789:-")]:
     font = ImageFont.truetype(face,size)

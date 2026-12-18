@@ -1,6 +1,7 @@
 #include "board.h"
 #include "network.h"
 #include "storage.h"
+#include "xiaozhi.h"
 #include "esp_timer.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
@@ -15,10 +16,12 @@ namespace {
 constexpr int Rate = 16000, Block = 640, MaxIn = Rate * 2 * 12, MaxOut = Rate * 2 * 45;
 std::atomic<Voice> state{Voice::Idle};
 std::atomic_bool pressed{}, alarmOn{};
+// Set while Xiaozhi still writes the answer; the speaker plays as it grows.
+std::atomic_bool streaming{}, useXiaozhi{true};
 std::atomic_uint generation{};
 TaskHandle_t recorder;
 char *question, *answer;
-int answerSize;
+std::atomic_int answerSize{};
 bool sound;
 std::atomic_int requestedVolume{55};
 int64_t ms() {
@@ -42,7 +45,36 @@ void record(void *) {
             if (ok)
                 used += Block;
         }
-        if (ok && used >= Rate * 2 / 4 && id == generation && !alarmOn) {
+        if (ok && used >= Rate * 2 / 4 && id == generation && !alarmOn && useXiaozhi) {
+            state = Voice::Waiting;
+            answerSize = 0;
+            streaming = true;
+            auto stop = [id]() { return id != generation || alarmOn; };
+            auto keep = [id](const int16_t *pcm, int samples) {
+                int have = answerSize, bytes = samples * 2;
+                if (id != generation || alarmOn || have + bytes > MaxOut)
+                    return false;
+                memcpy(answer + have, pcm, bytes);
+                answerSize = have + bytes;
+                // Start once 0.3 s is buffered so a slow packet does not cut a word.
+                if (state == Voice::Waiting && have + bytes >= Rate * 2 * 3 / 10)
+                    state = Voice::Playing;
+                return true;
+            };
+            auto result = xz::talk(reinterpret_cast<int16_t *>(question), used / 2, keep, stop);
+            memset(question, 0, used);
+            streaming = false;
+            if (state == Voice::Waiting) {
+                if (stop())
+                    state = Voice::Idle;
+                else if (answerSize)
+                    state = Voice::Playing;
+                else
+                    state = result == xz::Result::NeedCode ? Voice::Setup
+                            : result == xz::Result::Ok     ? Voice::Idle
+                                                           : Voice::Failed;
+            }
+        } else if (ok && used >= Rate * 2 / 4 && id == generation && !alarmOn) {
             state = Voice::Waiting;
             if (net::configured())
                 answerSize = net::ask(question, used, answer, MaxOut);
@@ -83,10 +115,24 @@ void speaker(void *) {
                 pauseMs(20);
         } else if (state == Voice::Playing) {
             bool ok = true;
-            for (int pos = 0; pos < answerSize && !alarmOn && ok; pos += Block)
-                ok = board::play(answer + pos, std::min(Block, answerSize - pos));
+            for (int pos = 0; ok && !alarmOn;) {
+                int have = answerSize;
+                bool more = streaming;
+                if (have - pos >= Block || (!more && pos < have)) {
+                    int n = std::min(Block, have - pos);
+                    ok = board::play(answer + pos, n);
+                    pos += n;
+                } else if (more)
+                    pauseMs(5); // the codec plays silence meanwhile
+                else
+                    break;
+            }
+            while (streaming) // the network task still owns the buffer
+                pauseMs(10);
             memset(answer, 0, answerSize);
-            state = ok ? Voice::Idle : Voice::Failed;
+            answerSize = 0;
+            if (state == Voice::Playing)
+                state = ok ? Voice::Idle : Voice::Failed;
         } else
             pauseMs(15);
     }
@@ -96,7 +142,11 @@ void ask() {
         return;
     if (!sound || !recorder)
         state = Voice::NoAudio;
-    else if (net::configured() && !net::connected())
+    else if (useXiaozhi && !net::connected())
+        state = Voice::Offline;
+    else if (useXiaozhi && xz::status() == Assistant::NeedCode)
+        state = Voice::Setup;
+    else if (!useXiaozhi && net::configured() && !net::connected())
         state = Voice::Offline;
     else {
         state = Voice::Listening;
@@ -112,13 +162,14 @@ extern "C" void app_main() {
         return;
     }
     net::setup();
+    xz::start();
     sound = board::audio();
     if (sound) {
         question = (char *)heap_caps_malloc(MaxIn, MALLOC_CAP_SPIRAM);
         answer = (char *)heap_caps_malloc(MaxOut, MALLOC_CAP_SPIRAM);
         // Timers stay usable if the large voice buffers cannot be allocated.
         if (!question || !answer ||
-            xTaskCreate(record, "record", 10240, nullptr, 5, &recorder) != pdPASS)
+            xTaskCreate(record, "record", 32768, nullptr, 5, &recorder) != pdPASS)
             recorder = nullptr;
         if (xTaskCreate(speaker, "speaker", 4096, nullptr, 5, nullptr) != pdPASS)
             sound = false;
@@ -129,13 +180,15 @@ extern "C" void app_main() {
     const bool readable = storage::load(schedule);
     Screen view{};
     view.noStorage = !readable;
-    view.echo = !net::configured();
+    useXiaozhi = schedule.data.options.protocol == 0;
+    xz::enable(useXiaozhi);
+    view.echo = !useXiaozhi && !net::configured();
     view.minutes = schedule.data.minutes;
     Key last = Key::None, candidate = Key::None;
     int64_t since = 0, changed = 0, retry = 0;
     time_t previous = -1;
     int brightness = -1;
-    unsigned wifiSeen = ~0u;
+    unsigned wifiSeen = ~0u, talkSeen = ~0u;
     bool bootReady = false;
     for (;;) {
         int64_t now = ms();
@@ -181,6 +234,17 @@ extern "C" void app_main() {
             net::snapshot(view.wifi);
             if (view.wifi.top >= view.wifi.count)
                 view.wifi.top = 0;
+            redraw = true;
+        }
+        if (auto r = xz::revision(); r != talkSeen) {
+            talkSeen = r;
+            xz::snapshot(view.talk);
+            redraw = true;
+        }
+        if (useXiaozhi != (data.options.protocol == 0)) {
+            useXiaozhi = data.options.protocol == 0;
+            xz::enable(useXiaozhi);
+            view.echo = !useXiaozhi && !net::configured();
             redraw = true;
         }
         alarmOn = data.ringing != 0;

@@ -121,5 +121,37 @@ int main() {
     assert(!v.entry.naming && !strcmp(v.entry.ssid, "An") && !v.entry.text[0]);
     navigate(v, sch, Key::Connect, 0, 0);
     assert(v.action == Action::Join);
-    puts("Calendar, timer, touch and Wi-Fi keyboard tests passed");
+    // Settings: four rows, the last picks the assistant. Xiaozhi is the default,
+    // including records saved before the field existed (it was a zero byte).
+    assert(Options{}.protocol == 0 && Saved{}.valid());
+    assert(hit(270, 70, Page::Options) == Key::Minus && hit(430, 70, Page::Options) == Key::Plus);
+    assert(hit(270, 120, Page::Options) == Key::Less && hit(430, 120, Page::Options) == Key::More);
+    assert(hit(300, 170, Page::Options) == Key::Toggle && hit(300, 218, Page::Options) == Key::Protocol);
+    assert(hit(300, 98, Page::Options) == Key::None && hit(100, 218, Page::Options) == Key::None);
+    assert(hit(100, 280, Page::Options) == Key::Back && hit(300, 280, Page::Options) == Key::Save);
+    Screen o{};
+    Schedule os{};
+    o.page = Page::Menu;
+    navigate(o, os, Key::Options, 0, 0);
+    navigate(o, os, Key::Protocol, 0, 0);
+    assert(o.choices.protocol == 1 && os.data.options.protocol == 0);
+    navigate(o, os, Key::Save, 0, 0);
+    assert(os.data.options.protocol == 1 && os.dirty && os.data.valid());
+    Saved bad = os.data;
+    bad.options.protocol = 2;
+    assert(!bad.valid());
+    // While Xiaozhi answers on Home, the hidden timer buttons do nothing.
+    Screen c{};
+    Schedule cs{};
+    c.voice = Voice::Playing;
+    snprintf(c.talk.reply, sizeof c.talk.reply, "Xin chào");
+    assert(c.chatting());
+    navigate(c, cs, Key::Plus, 0, 0);
+    navigate(c, cs, Key::Start, 0, 0);
+    assert(c.minutes == 5 && !cs.data.deadline);
+    navigate(c, cs, Key::Menu, 0, 0);
+    assert(c.page == Page::Menu);
+    c.info.options.protocol = 1;
+    assert(!c.chatting());
+    puts("Calendar, timer, touch, Wi-Fi keyboard and settings tests passed");
 }

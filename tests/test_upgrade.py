@@ -63,5 +63,5 @@ class Upgrade(unittest.TestCase):
 
     def test_new_image(self):
         new=flash.verify().read_bytes()
-        self.assertEqual(new[flash.APP+48:flash.APP+53], b'0.3.0')
+        self.assertEqual(new[flash.APP+48:flash.APP+53], b'0.4.0')
         self.assertFalse(flash.compatible(bytes(flash.SIZE),new))

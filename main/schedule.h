@@ -39,9 +39,11 @@ struct Alarm {
     }
 };
 struct Options {
-    uint8_t volume = 55, brightness = 80, light = 0, reserved = 0;
+    // protocol: 0 = Xiaozhi (default, and what older records hold), 1 = custom API.
+    uint8_t volume = 55, brightness = 80, light = 0, protocol = 0;
     bool operator==(const Options &b) const {
-        return volume == b.volume && brightness == b.brightness && light == b.light;
+        return volume == b.volume && brightness == b.brightness && light == b.light &&
+               protocol == b.protocol;
     }
 };
 // Keep fixed widths and explicit reserved bytes for the v2 NVS record.
@@ -53,7 +55,7 @@ struct Saved {
     bool valid() const {
         if (version != 2 || !minutes || minutes > 120 || missed > 31 || ringing > 15 ||
             options.volume > 100 || options.brightness < 10 || options.brightness > 100 ||
-            options.light > 1 || deadline < -1 ||
+            options.light > 1 || options.protocol > 1 || deadline < -1 ||
             (deadline > 0 && (deadline < firstTime || deadline > endTime + 7200)))
             return false;
         for (const auto &a : alarms)
