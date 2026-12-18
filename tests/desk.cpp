@@ -2,6 +2,7 @@
 #include "desk.h"
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 using namespace desk;
 int main() {
     auto check = [](int date, int y, int m, int d, bool leap = false) {
@@ -44,5 +45,81 @@ int main() {
             assert(fnk::decode(packet, 2) == hit(x, y));
             assert(fnk::decode(packet, 1) == Key::None);
         }
-    puts("Calendar, timer and touch tests passed");
+    // Settings menu keeps its alarm rows and gains a Wi-Fi button.
+    assert(hit(100, 80, Page::Menu) == Key::Alarm1 && hit(100, 200, Page::Menu) == Key::Alarm3);
+    assert(hit(100, 260, Page::Menu) == Key::Options && hit(400, 260, Page::Menu) == Key::Wifi);
+    assert(hit(50, 30, Page::Wifi) == Key::Back && hit(400, 30, Page::Wifi) == Key::Rescan);
+    assert(hit(200, 100, Page::Wifi) == Key::Net1 && hit(200, 240, Page::Wifi) == Key::Net4);
+    assert(hit(60, 290, Page::Wifi) == Key::Up && hit(160, 290, Page::Wifi) == Key::Down &&
+           hit(300, 290, Page::Wifi) == Key::Hidden);
+    // Every printable ASCII character can be typed on some layer.
+    for (int ch = 33; ch < 127; ch++) {
+        bool found = false;
+        for (int l = 0; l < 4; l++)
+            for (int i = 0; i < 30; i++)
+                found |= keyChar(l, i) == ch;
+        assert(found);
+    }
+    // The centre of each key cell maps to that key; the keyboard spans the full width.
+    for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 10; c++) {
+            Key k = hit(keyLeft + c * keyPitch + keyWidth / 2, keyTop + r * keyStep + keyHeight / 2, Page::Keys);
+            Key want = r == 2 && c == 0   ? Key::Shift
+                       : r == 2 && c == 9 ? Key::Erase
+                                          : Key(int(Key::Char0) + r * 10 + c);
+            assert(k == want);
+        }
+    assert(hit(6, 290, Page::Keys) == Key::Mode && hit(200, 290, Page::Keys) == Key::Space &&
+           hit(470, 290, Page::Keys) == Key::Connect && hit(470, 20, Page::Keys) == Key::Reveal);
+    // Pick a network, type a password with symbols and spaces, then connect.
+    Screen v{};
+    Schedule sch{};
+    v.page = Page::Menu;
+    navigate(v, sch, Key::Wifi, 0, 0);
+    assert(v.page == Page::Wifi && v.action == Action::Scan);
+    v.action = Action::None;
+    v.wifi.count = 1;
+    strcpy(v.wifi.list[0].ssid, "Nha Tang 2");
+    v.wifi.list[0].secure = true;
+    navigate(v, sch, Key::Net1, 0, 0);
+    assert(v.page == Page::Keys && !strcmp(v.entry.ssid, "Nha Tang 2") && !v.entry.hide);
+    auto type = [&](const char *text) {
+        for (; *text; text++) {
+            if (*text == ' ') {
+                navigate(v, sch, Key::Space, 0, 0);
+                continue;
+            }
+            bool done = false;
+            for (int l = 0; l < 4 && !done; l++)
+                for (int i = 0; i < 30 && !done; i++)
+                    if (keyChar(l, i) == *text) {
+                        v.entry.layer = uint8_t(l);
+                        navigate(v, sch, Key(int(Key::Char0) + i), 0, 0);
+                        done = true;
+                    }
+            assert(done);
+        }
+    };
+    type("Ab1!xyz");
+    navigate(v, sch, Key::Connect, 0, 0);
+    assert(v.entry.invalid && v.page == Page::Keys); // 7 characters is too short
+    navigate(v, sch, Key::Erase, 0, 0);
+    type("z \"~\\`{}");
+    assert(!strcmp(v.entry.text, "Ab1!xyz \"~\\`{}"));
+    navigate(v, sch, Key::Reveal, 0, 0);
+    assert(v.entry.hide);
+    navigate(v, sch, Key::Connect, 0, 0);
+    assert(v.page == Page::Wifi && v.action == Action::Join && !strcmp(v.entry.ssid, "Nha Tang 2"));
+    // A hidden network asks for its name first and accepts an empty password.
+    v.action = Action::None;
+    navigate(v, sch, Key::Hidden, 0, 0);
+    assert(v.page == Page::Keys && v.entry.naming);
+    navigate(v, sch, Key::Connect, 0, 0);
+    assert(v.entry.invalid);
+    type("An");
+    navigate(v, sch, Key::Connect, 0, 0);
+    assert(!v.entry.naming && !strcmp(v.entry.ssid, "An") && !v.entry.text[0]);
+    navigate(v, sch, Key::Connect, 0, 0);
+    assert(v.action == Action::Join);
+    puts("Calendar, timer, touch and Wi-Fi keyboard tests passed");
 }

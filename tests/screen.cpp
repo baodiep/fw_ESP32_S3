@@ -1,4 +1,5 @@
 #include "ui.h"
+#include <cstdio>
 #include <fstream>
 #include <vector>
 int main() {
@@ -35,4 +36,24 @@ int main() {
     render("pending.raw");
     a.missed = 1 | 4;
     render("missed.raw");
+    a.missed = 0;
+    a.pending = false;
+    a.choices.light = 0;
+    render("nowifi.raw");
+    a.online = true;
+    a.page = desk::Page::Wifi;
+    const char *names[] = {"Nha Tang 2", "Cafe Sach", "VNPT-5G-Emoji\xF0\x9F\x98\x80", "Khach"};
+    for (int i = 0; i < 4; i++) {
+        snprintf(a.wifi.list[i].ssid, sizeof a.wifi.list[i].ssid, "%s", names[i]);
+        a.wifi.list[i].rssi = int8_t(-48 - 10 * i);
+        a.wifi.list[i].secure = i != 3;
+    }
+    a.wifi.count = 6;
+    a.wifi.link = desk::Link::Connected;
+    snprintf(a.wifi.current, sizeof a.wifi.current, "Nha Tang 2");
+    render("wifi.raw");
+    a.page = desk::Page::Keys;
+    snprintf(a.entry.ssid, sizeof a.entry.ssid, "Cafe Sach");
+    snprintf(a.entry.text, sizeof a.entry.text, "matkhau@2026");
+    render("keys.raw");
 }

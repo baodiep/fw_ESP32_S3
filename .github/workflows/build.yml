@@ -1,0 +1,79 @@
+name: Build firmware
+
+on:
+  push:
+    branches: [main, wifi-picker]
+    paths-ignore: ["dist/**", "**.md", "docs/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  IMAGE: FNK0104N-ST77922-v0.3.0.bin
+  PRERELEASE: v0.3.0-rc1
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Host tests (calendar, timer, touch, keyboard)
+        run: |
+          g++ -std=c++17 -Wall -I main tests/desk.cpp -o /tmp/test-desk && /tmp/test-desk
+          g++ -std=c++17 -Wall -I main tests/schedule.cpp -o /tmp/test-schedule && /tmp/test-schedule
+
+      - name: Render screen previews
+        run: |
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          g++ -std=c++17 -Wall -I main tests/screen.cpp main/ui.cpp -o /tmp/screen && /tmp/screen
+          mkdir -p previews
+          for f in *.raw; do
+            ffmpeg -v error -y -f rawvideo -pix_fmt rgb565be -s 480x320 -i "$f" "previews/${f%.raw}.png"
+          done
+
+      - name: Build with ESP-IDF 5.5.2
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5.2
+          target: esp32s3
+          path: "."
+          command: >-
+            idf.py build &&
+            rm -f dist/*.bin && mkdir -p dist &&
+            cd build &&
+            python -m esptool --chip esp32s3 merge_bin -o ../dist/${{ env.IMAGE }} @flash_args &&
+            cd ../dist && sha256sum *.bin > SHA256SUMS && cat SHA256SUMS
+
+      - name: Python tests (gateway, upgrade)
+        run: |
+          python -m pip install -r gateway/requirements.txt
+          python -m unittest discover -s tests -v
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware
+          path: |
+            dist/${{ env.IMAGE }}
+            dist/SHA256SUMS
+            previews/*.png
+
+      - name: Publish pre-release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/wifi-picker'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.PRERELEASE }}
+          target_commitish: ${{ github.sha }}
+          name: v0.3.0 (thử nghiệm) · Chọn Wi-Fi trên màn hình
+          prerelease: true
+          overwrite_files: true
+          body: |
+            Bản thử nghiệm cho Freenove FNK0104N (ST77922, Flash 16 MB). Nạp bằng `tools/flash.py COMx --upgrade` để giữ cấu hình.
+            Commit: ${{ github.sha }}
+          files: |
+            dist/${{ env.IMAGE }}
+            dist/SHA256SUMS
+            previews/wifi.png
+            previews/keys.png

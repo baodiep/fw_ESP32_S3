@@ -1,5 +1,6 @@
 #include "ui.h"
 #include <cstdio>
+#include <cstring>
 
 namespace {
 struct Canvas {
@@ -22,42 +23,81 @@ struct Canvas {
                     put(x + i, y + j, c);
             }
     }
+    const unsigned char *glyph(unsigned c, int size) const {
+        auto p = font;
+        while ((font + len) - p >= 6) {
+            int w = p[4], h = p[5];
+            if ((font + len) - p < 6 + w * h / 2)
+                break;
+            if (c == unsigned(p[0] + 256 * p[1]) && p[2] == size)
+                return p;
+            p += 6 + w * h / 2;
+        }
+        return nullptr;
+    }
+    static unsigned decode(const char *&s) {
+        unsigned c = (uint8_t)*s++;
+        if (c >= 192) {
+            int n = c >= 224 ? 2 : 1;
+            c &= n == 2 ? 15 : 31;
+            while (n-- && (*s & 0xc0) == 0x80)
+                c = c * 64 + (*s++ & 63);
+        }
+        return c;
+    }
     int line(int x, int y, const char *s, unsigned color, unsigned bg, int size, bool print) {
         int pen = 0;
         while (*s) {
-            unsigned c = (uint8_t)*s++;
-            if (c >= 192) {
-                int n = c >= 224 ? 2 : 1;
-                c &= n == 2 ? 15 : 31;
-                while (n-- && *s)
-                    c = c * 64 + (*s++ & 63);
-            }
-            auto p = font;
-            while ((font + len) - p >= 6) {
-                int w = p[4], h = p[5];
-                if ((font + len) - p < 6 + w * h / 2)
-                    break;
-                if (c == unsigned(p[0] + 256 * p[1]) && p[2] == size) {
-                    if (print)
-                        for (int j = 0; j < w * h; ++j) {
-                            unsigned a = (p[6 + j / 2] >> (j % 2 ? 0 : 4)) & 15;
-                            if (!a)
-                                continue;
-                            unsigned rgb = 0;
-                            for (int shift = 0; shift < 24; shift += 8)
-                                rgb |=
-                                    ((((color >> shift) & 255) * a + ((bg >> shift) & 255) * (15 - a)) /
-                                     15)
-                                    << shift;
-                            put(x + pen + j % w, y + j / w, rgb);
-                        }
-                    pen += p[3];
-                    break;
+            unsigned c = decode(s);
+            // Network names may hold characters the packed font lacks.
+            auto p = glyph(c, size);
+            if (!p)
+                p = glyph('?', size);
+            if (!p)
+                continue;
+            int w = p[4], h = p[5];
+            if (print)
+                for (int j = 0; j < w * h; ++j) {
+                    unsigned a = (p[6 + j / 2] >> (j % 2 ? 0 : 4)) & 15;
+                    if (!a)
+                        continue;
+                    unsigned rgb = 0;
+                    for (int shift = 0; shift < 24; shift += 8)
+                        rgb |= ((((color >> shift) & 255) * a + ((bg >> shift) & 255) * (15 - a)) / 15)
+                               << shift;
+                    put(x + pen + j % w, y + j / w, rgb);
                 }
-                p += 6 + w * h / 2;
-            }
+            pen += p[3];
         }
         return pen;
+    }
+    // Copies `s` into `out`, cut to `width` pixels. `tail` keeps the end,
+    // as in a text field, otherwise the start is kept.
+    void fit(const char *s, char *out, size_t cap, int width, bool tail, int size = 18) {
+        snprintf(out, cap, "%s", s);
+        if (line(0, 0, out, 0, 0, size, false) <= width)
+            return;
+        const char *dots = "…";
+        int room = width - line(0, 0, dots, 0, 0, size, false);
+        if (tail) {
+            const char *p = s;
+            while (*p && line(0, 0, p, 0, 0, size, false) > room) {
+                decode(p);
+            }
+            snprintf(out, cap, "%s%s", dots, p);
+        } else {
+            size_t n = strlen(out);
+            while (n) {
+                out[n] = 0;
+                if (line(0, 0, out, 0, 0, size, false) <= room)
+                    break;
+                // Step back over a whole UTF-8 sequence.
+                do
+                    n--;
+                while (n && (out[n] & 0xc0) == 0x80);
+            }
+            snprintf(out + strlen(out), cap - strlen(out), "%s", dots);
+        }
     }
     void label(int cx, int cy, const char *s, unsigned color = 0xffffffff, unsigned bg = 0xffffffff,
                int size = 18) {
@@ -125,7 +165,110 @@ void draw(const desk::Screen &a, uint16_t *pixels, const unsigned char *font, si
                 g.label(139 + j * 35, y + 26, (alarm.days & (1 << j)) ? weekdays[j] : "-", paper, tile);
             g.label(412, y + 26, alarm.enabled ? "Bật" : "Tắt", alarm.enabled ? aqua : paper, tile);
         }
-        button(16, 241, 448, 52, "Âm lượng và màn hình", aqua);
+        button(16, 241, 300, 52, "Âm lượng và màn hình", aqua);
+        button(328, 241, 136, 52, "Wi-Fi", aqua);
+        return;
+    }
+    char name[120];
+    if (a.page == Page::Wifi) {
+        const auto &w = a.wifi;
+        button(16, 8, 99, 44, "Về", tile);
+        g.label(230, 30, "Wi-Fi 2,4 GHz");
+        button(345, 8, 119, 44, w.scanning ? "Đang quét" : "Quét lại", tile);
+        const char *format = nullptr, *who = w.current;
+        unsigned color = gold;
+        switch (w.outcome) {
+        case Outcome::Joining:
+            format = "Đang kết nối %s...", who = w.target;
+            break;
+        case Outcome::WrongPassword:
+            format = "Sai mật khẩu: %s", who = w.target, color = red;
+            break;
+        case Outcome::NotFound:
+            format = "Không thấy mạng: %s", who = w.target, color = red;
+            break;
+        case Outcome::Failed:
+            format = "Không kết nối được: %s", who = w.target, color = red;
+            break;
+        default:
+            break;
+        }
+        if (!format) {
+            if (!w.current[0])
+                format = "Chưa có Wi-Fi • Chọn mạng bên dưới";
+            else if (w.link == Link::Connected)
+                format = "Đang dùng: %s", color = aqua;
+            else
+                format = "Đang kết nối: %s";
+        }
+        g.fit(who, name, sizeof name, 260, false);
+        snprintf(s, sizeof s, format, name);
+        g.label(240, 72, s, color);
+        for (int i = 0; i < wifiRows; i++) {
+            int index = w.top + i, y = 90 + 44 * i;
+            if (index >= w.count)
+                break;
+            const auto &n = w.list[index];
+            bool active = w.link == Link::Connected && !strcmp(n.ssid, w.current);
+            g.box(16, y, 448, 40, 10, active ? aqua : tile);
+            unsigned fg = active ? ink : paper, bg = active ? aqua : tile;
+            g.fit(n.ssid, name, sizeof name, 320, false);
+            g.line(30, y + 20 - 13, name, fg, bg, 18, true);
+            if (!n.secure)
+                g.label(381, y + 20, "Mở", active ? ink : gold, bg);
+            int level = n.rssi > -55 ? 4 : n.rssi > -65 ? 3 : n.rssi > -75 ? 2 : 1;
+            for (int b = 0; b < 4; b++)
+                g.box(414 + b * 10, y + 30 - 6 * (b + 1), 7, 6 * (b + 1), 0,
+                      b < level ? fg : (light ? 0xb8c6d6 : 0x3d5470));
+        }
+        if (!w.count)
+            g.label(240, 178, w.scanning ? "Đang quét mạng..." : "Không thấy mạng 2,4 GHz nào", paper);
+        button(16, 270, 90, 42, "▲", w.top > 0 ? tile : ink);
+        button(116, 270, 90, 42, "▼", w.top + wifiRows < w.count ? tile : ink);
+        button(216, 270, 248, 42, "Nhập mạng ẩn", tile);
+        return;
+    }
+    if (a.page == Page::Keys) {
+        const auto &e = a.entry;
+        button(5, 6, 80, 42, "Hủy", tile);
+        g.box(92, 6, 296, 42, 10, tile);
+        size_t n = strlen(e.text);
+        char shown[64 * 3 + 1] = {};
+        if (e.hide && !e.naming)
+            for (size_t i = 0; i < n; i++)
+                strcat(shown, "•");
+        else
+            memcpy(shown, e.text, n + 1);
+        g.fit(shown, name, sizeof name, 272, true);
+        int pen = g.line(102, 27 - 13, name, paper, tile, 18, true);
+        g.box(103 + pen, 14, 2, 26, 0, aqua); // cursor
+        button(396, 6, 79, 42, e.hide ? "Hiện" : "Ẩn", tile);
+        if (e.invalid)
+            snprintf(s, sizeof s, "%s", e.naming ? "Nhập tên mạng trước" : "Mật khẩu cần 8–63 ký tự");
+        else if (e.naming)
+            snprintf(s, sizeof s, "Tên mạng ẩn • %d ký tự", int(n));
+        else {
+            g.fit(e.ssid, name, sizeof name, 260, false);
+            snprintf(s, sizeof s, "%s • %d ký tự", name, int(n));
+        }
+        g.label(240, 66, s, e.invalid ? red : gold);
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 10; c++) {
+                int x = keyLeft + c * keyPitch, y = keyTop + r * keyStep;
+                char text[4] = {keyChar(e.layer, r * 10 + c), 0};
+                const char *cap = text;
+                unsigned fill = tile;
+                if (r == 2 && c == 0) {
+                    cap = e.layer < 2 ? "↑" : e.layer == 2 ? "#+=" : "123";
+                    fill = e.layer == 1 || e.layer == 3 ? aqua : tile;
+                } else if (r == 2 && c == 9)
+                    cap = "←";
+                button(x, y, keyWidth, keyHeight, cap, fill);
+            }
+        int y = keyTop + 3 * keyStep;
+        button(5, y, 90, keyHeight, e.layer < 2 ? "123" : "ABC", tile);
+        button(99, y, 231, keyHeight, "Dấu cách", tile);
+        button(334, y, 141, keyHeight, e.naming ? "Tiếp" : "Kết nối", aqua);
         return;
     }
     if (a.page == Page::Alarm) {
@@ -196,8 +339,12 @@ void draw(const desk::Screen &a, uint16_t *pixels, const unsigned char *font, si
         snprintf(s, sizeof s, "Âm lịch   %02d / %02d%s / %d", date.day, date.month,
                  date.leap ? " nhuận" : "", date.year);
         g.label(240, 146, s, gold);
-    } else
-        g.label(240, 146, "Kết nối Wi-Fi hoặc đặt giờ qua USB", gold);
+    } else if (!a.wifi.current[0])
+        g.label(240, 146, "Chưa có Wi-Fi • Vào Cài đặt → Wi-Fi", gold);
+    else if (a.online)
+        g.label(240, 146, "Đã có Wi-Fi • Đang lấy giờ từ Internet", gold);
+    else
+        g.label(240, 146, "Đang kết nối Wi-Fi...", gold);
     if (a.seconds || a.pending) {
         g.box(16, 179, 245, 54, 12, tile);
         if (a.pending)

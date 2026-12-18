@@ -9,7 +9,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SIZE = 16 * 1024 * 1024
-NAME = 'FNK0104N-ST77922-v0.2.0.bin'
+NAME = 'FNK0104N-ST77922-v0.3.0.bin'
 
 
 def verify():
@@ -71,7 +71,9 @@ def flash(port, upgrade=False):
             image = Path(tmp) / 'app.bin'
             image.write_bytes(data[APP:])
             offset = hex(APP)
-        run('write_flash', offset, image)
+        # Stay in the bootloader until verified: once the app runs it writes
+        # NVS, and verifying a merged image at 0x0 would then report a mismatch.
+        run('--after', 'no_reset', 'write_flash', offset, image)
         run('verify_flash', offset, image)
     print("Đã xác minh dữ liệu sau khi nạp. Thả BOOT rồi bấm RESET.")
 

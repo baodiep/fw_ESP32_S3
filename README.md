@@ -1,12 +1,21 @@
 # fw_ESP32_S3 · Freenove FNK0104N
 
-Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch**. Phiên bản 0.2.0 dùng ESP-IDF 5.5.2 và C++.
+Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch**. Phiên bản 0.3.0 dùng ESP-IDF 5.5.2 và C++.
 
 > Đã biên dịch cho ESP32-S3 và kiểm tra tệp nạp. Chưa nạp trên bo vật lý hoặc gọi dịch vụ AI thật. Chỉ sử dụng sau khi xác nhận đúng mã FNK0104N, ST77922 và Flash 16 MB.
 
 ![Giao diện mô phỏng 480×320 khi đã cấu hình API](docs/screen.png)
 
-## Có gì mới trong v0.2.0?
+## Có gì mới trong v0.3.0?
+
+**Chọn Wi-Fi ngay trên màn hình.** Vào **Cài đặt → Wi-Fi**, máy quét các mạng 2,4 GHz, hiện cường độ sóng và mạng đang dùng. Chạm tên mạng, nhập mật khẩu bằng bàn phím trên màn hình rồi chạm **Kết nối**. Mật khẩu hiện rõ để dễ kiểm tra, chạm **Ẩn** nếu cần che. Bàn phím có chữ hoa, chữ thường, số và đủ ký hiệu ASCII. Mạng ẩn nhập bằng nút **Nhập mạng ẩn**. Máy chỉ lưu mạng mới khi kết nối thành công. Nếu sai mật khẩu hoặc không thấy mạng, máy báo lỗi và quay lại mạng cũ. URL API và token giữ nguyên.
+
+Màn hình chính nói rõ lý do chưa có giờ: chưa cài Wi-Fi, đang kết nối hoặc đang lấy giờ. Máy lấy giờ từ pool.ntp.org, time.google.com và vn.pool.ntp.org. Không có Wi-Fi thì vẫn đặt giờ qua USB bằng `tools/clock.py`.
+
+![Chọn Wi-Fi](docs/wifi.png)
+![Nhập mật khẩu](docs/keys.png)
+
+## Có gì trong v0.2.0?
 
 **Hẹn giờ tự tiếp tục sau khi bật lại và đồng bộ giờ.** Máy lưu thời điểm kết thúc trên Flash. Nếu đã quá hạn, màn hình báo lỡ hẹn. Có thể lấy giờ từ máy tính qua USB khi không có mạng. Máy không thể báo khi mất nguồn hoàn toàn.
 
@@ -25,7 +34,7 @@ Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch
 
 Trong **Cài đặt**, có thể đặt ba báo thức theo từng ngày trong tuần, chỉnh độ sáng, âm lượng và giao diện sáng/tối. Lịch sử hỏi đáp tùy chọn mặc định tắt. Chưa hỗ trợ OTA và kích hoạt bằng từ khóa.
 
-## Nâng cấp từ v0.1.0 hoặc cài lại v0.2.0
+## Nâng cấp từ v0.1.0, v0.2.0 hoặc cài lại v0.3.0
 
 Tải và giải nén kho mới. Dùng Python và esptool 4.x như phần dưới, thay COM5 theo máy. Lệnh này chỉ cho phép nâng cấp khi bản sao Flash cho thấy đúng ứng dụng và bảng phân vùng khớp. Công cụ sao lưu rồi ghi riêng ứng dụng tại 0x10000 để giữ vùng NVS, bao gồm Wi-Fi và API. Không thể khôi phục hẹn đếm ngược vốn chỉ có trong RAM ở v0.1.0.
 
@@ -49,7 +58,7 @@ py -m venv .venv
 
 3. Công cụ kiểm tra SHA-256, dung lượng Flash và sao lưu 16 MB vào `backups` trước khi đề nghị nhập `NAP`. Khi cài mới, thao tác ghi thay firmware và cấu hình hiện có. Nếu phát hiện bản fw_ESP32_S3 cùng bảng phân vùng, công cụ tự chuyển sang chế độ nâng cấp giữ NVS. Không ngắt USB. Công cụ kiểm tra lại dữ liệu đã ghi. Nếu bo dùng Secure Boot hoặc Flash Encryption, dừng và đối chiếu với nhà sản xuất. Giữ bản sao ngoài Git vì có thể chứa dữ liệu riêng.
 4. Sau khi nạp, bấm RESET, thử mic và loa. Đặt hẹn một phút để kiểm tra âm báo. Nếu cảm ứng không đúng vị trí, ghi lại vị trí đã chạm và phản hồi thực tế.
-5. Cấu hình Wi-Fi, nhập URL và token thiết bị nếu có. Có thể để URL trống để dùng đồng hồ và thử mic trước. Kiểm tra lại số COM sau khi khởi động.
+5. Chọn Wi-Fi trên màn hình (Cài đặt → Wi-Fi) hoặc qua USB. Nhập URL và token thiết bị qua USB nếu có. Có thể để URL trống để dùng đồng hồ và thử mic trước. Kiểm tra lại số COM sau khi khởi động.
 
 ```powershell
 .\.venv\Scripts\python.exe tools\setup.py COM5
@@ -59,7 +68,7 @@ Thiết bị lưu thông tin vào NVS rồi tự khởi động lại. NVS bản
 
 ## Tệp nạp và khôi phục
 
-- [FNK0104N-ST77922-v0.2.0.bin](dist/FNK0104N-ST77922-v0.2.0.bin) là ảnh gộp gồm bootloader, bảng phân vùng và ứng dụng, dùng địa chỉ **0x0**. [Đối chiếu SHA-256](dist/SHA256SUMS).
+- [FNK0104N-ST77922-v0.3.0.bin](dist/FNK0104N-ST77922-v0.3.0.bin) là ảnh gộp gồm bootloader, bảng phân vùng và ứng dụng, dùng địa chỉ **0x0**. [Đối chiếu SHA-256](dist/SHA256SUMS).
 - Nếu muốn khôi phục, dùng đúng tệp sao lưu của chính bo đó, thay tên tệp và COM thực tế. Lệnh sau ghi lại toàn bộ Flash.
 
 ```powershell

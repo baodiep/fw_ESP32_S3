@@ -14,6 +14,7 @@
 #include "cJSON.h"
 #include <atomic>
 #include <cstring>
+#include <mutex>
 #include <strings.h>
 #include <ctime>
 #include <sys/time.h>
@@ -23,8 +24,28 @@ namespace net {
 struct Settings {
     char ssid[33], password[64], url[256], token[129];
 };
+// `cfg` holds the saved network. SSID and password change at runtime only
+// after a join from the Wi-Fi page succeeds; URL and token never do.
 static Settings cfg{};
-static std::atomic_bool linkUp{}, synchronized{};
+static std::mutex guard;
+static std::atomic_bool linkUp{}, synchronized{}, ready{}, scanning{}, scanDone{}, trial{}, trialOk{};
+static std::atomic<desk::Link> state{desk::Link::Off};
+static std::atomic<desk::Outcome> outcome{desk::Outcome::None};
+static std::atomic_int lastReason{}, failures{};
+static std::atomic_uint rev{};
+static std::atomic<int64_t> trialSince{}, nextTry{}, scanSince{};
+static char trialSsid[33], trialPass[64];
+static desk::Network found[desk::networkSlots];
+static int foundCount;
+static int64_t nowMs() {
+    return esp_timer_get_time() / 1000;
+}
+static void changed() {
+    rev.fetch_add(1);
+}
+unsigned revision() {
+    return rev.load();
+}
 bool clockSet() {
     return synchronized.load();
 }
@@ -45,21 +66,61 @@ bool connected() {
 bool configured() {
     return cfg.url[0] && cfg.token[0];
 }
-static void event(void *, esp_event_base_t base, int32_t id, void *) {
+static void startClock() {
+    static bool started = false;
+    if (!started) {
+        esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
+        // Several servers: some networks block one pool but not the others.
+        esp_sntp_setservername(0, "pool.ntp.org");
+        esp_sntp_setservername(1, "time.google.com");
+        esp_sntp_setservername(2, "vn.pool.ntp.org");
+        esp_sntp_set_time_sync_notification_cb([](timeval *) { synchronized = true; });
+        esp_sntp_init();
+        started = true;
+    } else
+        esp_sntp_restart();
+}
+static void event(void *, esp_event_base_t base, int32_t id, void *data) {
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         linkUp = true;
-        static bool started = false;
-        if (!started) {
-            esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
-            esp_sntp_setservername(0, "pool.ntp.org");
-            esp_sntp_set_time_sync_notification_cb([](timeval *) { synchronized = true; });
-            esp_sntp_init();
-            started = true;
-        } else
-            esp_sntp_restart();
-    }
-    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED)
+        failures = 0;
+        if (trial)
+            trialOk = true;
+        else
+            state = desk::Link::Connected;
+        startClock();
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         linkUp = false;
+        auto reason = static_cast<wifi_event_sta_disconnected_t *>(data)->reason;
+        // Leaving on purpose (switching networks or scanning) is not a failure.
+        if (reason != WIFI_REASON_ASSOC_LEAVE) {
+            lastReason = reason;
+            ++failures;
+        }
+        if (!trial && state == desk::Link::Connected)
+            state = desk::Link::Connecting;
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE)
+        scanDone = true;
+    changed();
+}
+static bool save(const Settings &s) {
+    nvs_handle_t h;
+    if (nvs_open("desk", NVS_READWRITE, &h) != ESP_OK)
+        return false;
+    bool ok = nvs_set_blob(h, "config", &s, sizeof s) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    return ok;
+}
+static void apply(const char *ssid, const char *password) {
+    wifi_config_t w{};
+    memcpy(w.sta.ssid, ssid, strnlen(ssid, sizeof w.sta.ssid));
+    memcpy(w.sta.password, password, strnlen(password, sizeof w.sta.password - 1));
+    w.sta.threshold.authmode = *password ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+    // Several access points may share a name: join the strongest.
+    w.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    w.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+    if (esp_wifi_set_config(WIFI_IF_STA, &w) != ESP_OK)
+        ESP_LOGW("wifi", "Cannot apply network settings");
 }
 static bool store(const char *line) {
     cJSON *root = cJSON_Parse(line);
@@ -78,11 +139,8 @@ static bool store(const char *line) {
               ((!*val.url && !*val.token) || (!strncmp(val.url, "https://", 8) && strlen(val.url) > 8 &&
                                               !strpbrk(val.url, " @#") && strlen(val.token) >= 24));
     cJSON_Delete(root);
-    nvs_handle_t h;
-    if (!ok || nvs_open("desk", NVS_READWRITE, &h) != ESP_OK)
-        return false;
-    ok = nvs_set_blob(h, "config", &val, sizeof val) == ESP_OK && nvs_commit(h) == ESP_OK;
-    nvs_close(h);
+    ok = ok && save(val);
+    memset(&val, 0, sizeof val);
     return ok;
 }
 static void console(void *) {
@@ -131,12 +189,188 @@ static void console(void *) {
         }
     }
 }
-static void reconnect(void *) {
-    for (;;) {
-        if (!linkUp)
-            esp_wifi_connect();
-        vTaskDelay(pdMS_TO_TICKS(10000));
+static void collect() {
+    static wifi_ap_record_t records[24];
+    uint16_t n = sizeof records / sizeof *records;
+    if (esp_wifi_scan_get_ap_records(&n, records) != ESP_OK)
+        n = 0;
+    esp_wifi_clear_ap_list();
+    desk::Network list[desk::networkSlots];
+    int count = 0;
+    for (int i = 0; i < n; i++) {
+        const auto &r = records[i];
+        auto name = reinterpret_cast<const char *>(r.ssid);
+        if (!*name)
+            continue;
+        int j = 0;
+        while (j < count && strcmp(list[j].ssid, name))
+            j++;
+        if (j < count) {
+            list[j].rssi = std::max(list[j].rssi, r.rssi);
+            continue;
+        }
+        if (count == desk::networkSlots)
+            continue;
+        list[count] = {};
+        strncpy(list[count].ssid, name, sizeof list[count].ssid - 1);
+        list[count].rssi = r.rssi;
+        list[count].secure = r.authmode != WIFI_AUTH_OPEN && r.authmode != WIFI_AUTH_OWE;
+        count++;
     }
+    std::sort(list, list + count, [](const auto &a, const auto &b) { return a.rssi > b.rssi; });
+    {
+        std::lock_guard<std::mutex> g(guard);
+        std::copy(list, list + count, found);
+        foundCount = count;
+    }
+    scanning = false;
+    changed();
+}
+static void finishTrial(int64_t now) {
+    if (trialOk) {
+        Settings next;
+        {
+            std::lock_guard<std::mutex> g(guard);
+            next = cfg;
+            memcpy(next.ssid, trialSsid, sizeof next.ssid);
+            memcpy(next.password, trialPass, sizeof next.password);
+        }
+        bool saved = save(next);
+        if (!saved)
+            ESP_LOGE("wifi", "Connected but could not save the network");
+        {
+            std::lock_guard<std::mutex> g(guard);
+            memcpy(cfg.ssid, next.ssid, sizeof cfg.ssid);
+            memcpy(cfg.password, next.password, sizeof cfg.password);
+            memset(trialPass, 0, sizeof trialPass);
+        }
+        memset(&next, 0, sizeof next);
+        state = desk::Link::Connected;
+        outcome = saved ? desk::Outcome::Joined : desk::Outcome::Failed;
+        trialOk = false;
+        trial = false;
+        changed();
+        return;
+    }
+    int reason = lastReason;
+    bool wrong = reason == WIFI_REASON_AUTH_FAIL || reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT ||
+                 reason == WIFI_REASON_HANDSHAKE_TIMEOUT || reason == WIFI_REASON_AUTH_EXPIRE;
+    bool missing = reason == WIFI_REASON_NO_AP_FOUND ||
+                   reason == WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY ||
+                   reason == WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD ||
+                   reason == WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD;
+    if (!(wrong && failures >= 2) && failures < 4 && now - trialSince < 25000) {
+        if (!linkUp && now >= nextTry) {
+            esp_wifi_connect();
+            nextTry = now + 5000;
+        }
+        return;
+    }
+    // Go back to the network that worked before; it stays saved.
+    outcome = wrong     ? desk::Outcome::WrongPassword
+              : missing ? desk::Outcome::NotFound
+                        : desk::Outcome::Failed;
+    esp_wifi_disconnect();
+    Settings old;
+    {
+        std::lock_guard<std::mutex> g(guard);
+        old = cfg;
+        memset(trialPass, 0, sizeof trialPass);
+    }
+    apply(old.ssid, old.password);
+    state = old.ssid[0] ? desk::Link::Connecting : desk::Link::Off;
+    memset(&old, 0, sizeof old);
+    failures = 0;
+    nextTry = now + 1000;
+    trial = false;
+    changed();
+}
+static void monitor(void *) {
+    for (;;) {
+        auto now = nowMs();
+        if (scanDone.exchange(false))
+            collect();
+        if (scanning && now - scanSince > 15000) {
+            scanning = false;
+            changed();
+        }
+        if (trial)
+            finishTrial(now);
+        else {
+            bool saved;
+            {
+                std::lock_guard<std::mutex> g(guard);
+                saved = cfg.ssid[0] != 0;
+            }
+            if (saved && !linkUp && !scanning && now >= nextTry) {
+                esp_wifi_connect();
+                nextTry = now + 10000;
+                if (state != desk::Link::Connecting) {
+                    state = desk::Link::Connecting;
+                    changed();
+                }
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+}
+bool scan() {
+    if (!ready || scanning || trial)
+        return false;
+    // A pending connection attempt blocks scanning; the monitor retries later.
+    if (!linkUp)
+        esp_wifi_disconnect();
+    scanning = true;
+    scanSince = nowMs();
+    changed();
+    wifi_scan_config_t sc{};
+    for (int i = 0; i < 3; i++) {
+        if (esp_wifi_scan_start(&sc, false) == ESP_OK)
+            return true;
+        vTaskDelay(pdMS_TO_TICKS(150));
+    }
+    scanning = false;
+    changed();
+    return false;
+}
+bool join(const char *ssid, const char *password) {
+    size_t s = strlen(ssid), p = strlen(password);
+    if (!ready || trial || !s || s > 32 || p > 63 || (p && p < 8))
+        return false;
+    {
+        std::lock_guard<std::mutex> g(guard);
+        memset(trialSsid, 0, sizeof trialSsid);
+        memset(trialPass, 0, sizeof trialPass);
+        memcpy(trialSsid, ssid, s);
+        memcpy(trialPass, password, p);
+    }
+    if (scanning) {
+        esp_wifi_scan_stop();
+        scanning = false;
+    }
+    failures = 0;
+    lastReason = 0;
+    trialOk = false;
+    trialSince = nowMs();
+    nextTry = nowMs() + 5000;
+    outcome = desk::Outcome::Joining;
+    trial = true;
+    esp_wifi_disconnect();
+    linkUp = false;
+    apply(ssid, password);
+    esp_wifi_connect();
+    changed();
+    return true;
+}
+void snapshot(desk::WifiView &v) {
+    std::lock_guard<std::mutex> g(guard);
+    std::copy(found, found + foundCount, v.list);
+    v.count = foundCount;
+    v.scanning = scanning;
+    v.link = linkUp ? desk::Link::Connected : state.load();
+    v.outcome = outcome;
+    memcpy(v.current, cfg.ssid, sizeof v.current);
+    memcpy(v.target, trialSsid, sizeof v.target);
 }
 void setup() {
     ESP_ERROR_CHECK(nvs_flash_init());
@@ -150,8 +384,7 @@ void setup() {
     }
     if (xTaskCreate(console, "config", 8192, nullptr, 3, nullptr) != pdPASS)
         abort();
-    if (!cfg.ssid[0])
-        return;
+    // Start the radio even without a saved network so the Wi-Fi page can scan.
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_netif_create_default_wifi_sta();
@@ -160,16 +393,16 @@ void setup() {
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
     ESP_ERROR_CHECK(
         esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, event, nullptr));
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_SCAN_DONE, event, nullptr));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, event, nullptr));
-    wifi_config_t wifi{};
-    memcpy(wifi.sta.ssid, cfg.ssid, strlen(cfg.ssid));
-    memcpy(wifi.sta.password, cfg.password, strlen(cfg.password));
-    wifi.sta.threshold.authmode = *cfg.password ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi));
+    if (cfg.ssid[0]) {
+        apply(cfg.ssid, cfg.password);
+        state = desk::Link::Connecting;
+    }
     ESP_ERROR_CHECK(esp_wifi_start());
-
-    if (xTaskCreate(reconnect, "wifi-retry", 3072, nullptr, 2, nullptr) != pdPASS)
+    ready = true;
+    if (xTaskCreate(monitor, "wifi", 4096, nullptr, 2, nullptr) != pdPASS)
         abort();
 }
 

@@ -2,6 +2,7 @@
 #include "schedule.h"
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <ctime>
 
 namespace desk {
@@ -38,7 +39,48 @@ inline Lunar lunar(int y, int m, int d) {
 }
 
 enum class Voice { Idle, Listening, Waiting, Playing, Failed, TooShort, Offline, Setup, NoAudio };
-enum class Page { Home, Menu, Alarm, Options, Alert };
+enum class Page { Home, Menu, Alarm, Options, Alert, Wifi, Keys };
+// State of the saved network, and the result of the last attempt from the Wi-Fi page.
+enum class Link : uint8_t { Off, Connecting, Connected };
+enum class Outcome : uint8_t { None, Joining, Joined, WrongPassword, NotFound, Failed };
+enum class Action : uint8_t { None, Scan, Join };
+struct Network {
+    char ssid[33]{};
+    int8_t rssi{};
+    bool secure{};
+};
+constexpr int networkSlots = 16, wifiRows = 4;
+struct WifiView {
+    Network list[networkSlots]{};
+    int count{}, top{};
+    bool scanning{};
+    Link link{};
+    Outcome outcome{};
+    char current[33]{}, target[33]{};
+};
+// Text typed on the on-screen keyboard. The password is shown in clear text
+// unless the user hides it.
+struct Entry {
+    char text[64]{}, ssid[33]{};
+    uint8_t layer{};
+    bool hide{}, naming{}, hidden{}, secure{true}, invalid{};
+};
+// Three rows of ten cells per layer. Row 3 has Shift in cell 0 and Erase in
+// cell 9, so its string holds the eight cells in between. Layers 0/1 are
+// letters, 2/3 digits and symbols; together they cover printable ASCII.
+inline constexpr const char *keyRows[4][3] = {
+    {"qwertyuiop", "asdfghjkl-", "zxcvbnm."},
+    {"QWERTYUIOP", "ASDFGHJKL-", "ZXCVBNM."},
+    {"1234567890", "!@#$%^&*()", "-_=+,?/:"},
+    {"[]{}<>|\\~`", ";'\".,!?@#&", "$%^*()_+"}};
+constexpr int keyLeft = 5, keyPitch = 47, keyWidth = 43, keyTop = 84, keyStep = 58,
+              keyHeight = 52;
+inline char keyChar(int layer, int index) {
+    int r = index / 10, c = index % 10;
+    if (layer < 0 || layer > 3 || r > 2 || (r == 2 && (c == 0 || c == 9)))
+        return 0;
+    return keyRows[layer][r][r < 2 ? c : c - 1];
+}
 enum class Key {
     None,
     Minus,
@@ -62,7 +104,23 @@ enum class Key {
     Fri,
     Sat,
     Sun,
-    Dismiss
+    Dismiss,
+    Wifi,
+    Rescan,
+    Up,
+    Down,
+    Hidden,
+    Net1,
+    Net2,
+    Net3,
+    Net4,
+    Shift,
+    Mode,
+    Erase,
+    Space,
+    Reveal,
+    Connect,
+    Char0 // Char0 + row * 10 + cell, rows 0-2
 };
 struct Screen {
     std::tm now{};
@@ -74,13 +132,42 @@ struct Screen {
     Saved info{};
     Options choices{};
     Alarm edit{};
+    WifiView wifi{};
+    Entry entry{};
+    Action action{};
     Page visible() const { return ringing || missed ? Page::Alert : page; }
 };
 inline Key hit(int x, int y, Page page = Page::Home) {
     if (page == Page::Alert)
         return Key::Dismiss;
+    if (page == Page::Keys) {
+        // The keyboard uses the full width so each key stays finger-sized.
+        if (y >= 6 && y < 48)
+            return x < 85 ? Key::Back : x >= 396 ? Key::Reveal : Key::None;
+        if (y < keyTop || y >= keyTop + 4 * keyStep || x < keyLeft)
+            return Key::None;
+        int r = (y - keyTop) / keyStep, c = (x - keyLeft) / keyPitch;
+        if (c > 9)
+            return Key::None;
+        if (r == 3)
+            return c < 2 ? Key::Mode : c < 7 ? Key::Space : Key::Connect;
+        if (r == 2 && c == 0)
+            return Key::Shift;
+        if (r == 2 && c == 9)
+            return Key::Erase;
+        return Key(int(Key::Char0) + r * 10 + c);
+    }
     if (x < 16 || x >= 464)
         return Key::None;
+    if (page == Page::Wifi) {
+        if (y >= 8 && y < 52)
+            return x < 115 ? Key::Back : x >= 345 ? Key::Rescan : Key::None;
+        if (y >= 90 && y < 90 + 44 * wifiRows && (y - 90) % 44 < 40)
+            return Key(int(Key::Net1) + (y - 90) / 44);
+        if (y >= 270 && y < 312)
+            return x < 106 ? Key::Up : x >= 116 && x < 206 ? Key::Down : x >= 216 ? Key::Hidden : Key::None;
+        return Key::None;
+    }
     if (page == Page::Home) {
         if (y >= 248 && y < 306)
             return x < 333 ? Key::Ask : x >= 345 ? Key::Menu : Key::None;
@@ -97,7 +184,9 @@ inline Key hit(int x, int y, Page page = Page::Home) {
     if (page == Page::Menu) {
         if (y >= 8 && y < 52 && x < 115)
             return Key::Back;
-        if (y >= 61 && y < 301 && (y - 61) % 60 < 52)
+        if (y >= 241 && y < 293)
+            return x >= 328 ? Key::Wifi : x < 316 ? Key::Options : Key::None;
+        if (y >= 61 && y < 241 && (y - 61) % 60 < 52)
             return Key(int(Key::Alarm1) + (y - 61) / 60);
         return Key::None;
     }
@@ -151,6 +240,73 @@ inline void navigate(Screen &v, Schedule &s, Key key, int64_t ms, int64_t epoch)
         if (key == Key::Options) {
             v.choices = s.data.options;
             v.page = Page::Options;
+        }
+        if (key == Key::Wifi) {
+            v.wifi.top = 0;
+            v.page = Page::Wifi;
+            v.action = Action::Scan;
+        }
+    } else if (v.page == Page::Wifi) {
+        auto &w = v.wifi;
+        if (key == Key::Back)
+            v.page = Page::Menu;
+        if (key == Key::Rescan)
+            v.action = Action::Scan;
+        if (key == Key::Up)
+            w.top = std::max(0, w.top - wifiRows);
+        if (key == Key::Down && w.top + wifiRows < w.count)
+            w.top += wifiRows;
+        if (key >= Key::Net1 && key <= Key::Net4) {
+            int i = w.top + int(key) - int(Key::Net1);
+            if (i < w.count) {
+                v.entry = Entry{};
+                strncpy(v.entry.ssid, w.list[i].ssid, sizeof v.entry.ssid - 1);
+                v.entry.secure = w.list[i].secure;
+                if (v.entry.secure)
+                    v.page = Page::Keys;
+                else
+                    v.action = Action::Join;
+            }
+        }
+        if (key == Key::Hidden) {
+            v.entry = Entry{};
+            v.entry.naming = v.entry.hidden = true;
+            v.page = Page::Keys;
+        }
+    } else if (v.page == Page::Keys) {
+        auto &e = v.entry;
+        size_t n = strlen(e.text), cap = e.naming ? 32 : 63;
+        e.invalid = false;
+        char c = key == Key::Space ? ' ' : key >= Key::Char0 ? keyChar(e.layer, int(key) - int(Key::Char0)) : 0;
+        if (c && n < cap)
+            e.text[n] = c;
+        if (key == Key::Erase && n)
+            e.text[n - 1] = 0;
+        if (key == Key::Shift)
+            e.layer ^= 1;
+        if (key == Key::Mode)
+            e.layer = e.layer < 2 ? 2 : 0;
+        if (key == Key::Reveal)
+            e.hide = !e.hide;
+        if (key == Key::Back) {
+            e = Entry{};
+            v.page = Page::Wifi;
+        }
+        if (key == Key::Connect) {
+            if (e.naming) {
+                // A hidden network: the name comes first, then the password.
+                if (n) {
+                    memcpy(e.ssid, e.text, n + 1);
+                    memset(e.text, 0, sizeof e.text);
+                    e.naming = false;
+                    e.layer = 0;
+                } else
+                    e.invalid = true;
+            } else if ((n >= 8 && n <= 63) || (!n && (!e.secure || e.hidden))) {
+                v.action = Action::Join;
+                v.page = Page::Wifi;
+            } else
+                e.invalid = true;
         }
     } else if (key == Key::Back)
         v.page = Page::Menu;

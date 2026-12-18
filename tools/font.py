@@ -1,13 +1,19 @@
-"""Pack the UI glyphs at 4 bits per pixel. Run at repo root with Pillow."""
+"""Pack the UI glyphs at 4 bits per pixel. Run at repo root with Pillow.
+
+Optional argument: path to DejaVuSans-Bold.ttf when it is not installed.
+"""
+import sys
 from pathlib import Path
 from struct import pack
 from PIL import Image, ImageDraw, ImageFont
 
+face = sys.argv[1] if len(sys.argv) > 1 else "DejaVuSans-Bold.ttf"
+
 chars = set("".join(chr(i) for i in range(32, 127)))
-chars.update(c for c in Path("main/ui.cpp").read_text() if ord(c)>127)
+chars.update(c for c in Path("main/ui.cpp").read_text(encoding="utf-8") if ord(c)>127)
 out = bytearray()
 for size, alphabet in [(18, sorted(chars)), (76, "0123456789:-")]:
-    font = ImageFont.truetype("DejaVuSans-Bold.ttf",size)
+    font = ImageFont.truetype(face,size)
     for c in alphabet:
         w = round(font.getlength(c))
         width = (w+3)&~1

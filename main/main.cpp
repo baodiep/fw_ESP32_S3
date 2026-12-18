@@ -135,6 +135,7 @@ extern "C" void app_main() {
     int64_t since = 0, changed = 0, retry = 0;
     time_t previous = -1;
     int brightness = -1;
+    unsigned wifiSeen = ~0u;
     bool bootReady = false;
     for (;;) {
         int64_t now = ms();
@@ -167,6 +168,20 @@ extern "C" void app_main() {
                 redraw = true;
             }
             last = k;
+        }
+        if (view.action == Action::Scan)
+            net::scan();
+        if (view.action == Action::Join) {
+            net::join(view.entry.ssid, view.entry.text);
+            view.entry = Entry{}; // do not keep the password in the UI state
+        }
+        view.action = Action::None;
+        if (auto r = net::revision(); r != wifiSeen) {
+            wifiSeen = r;
+            net::snapshot(view.wifi);
+            if (view.wifi.top >= view.wifi.count)
+                view.wifi.top = 0;
+            redraw = true;
         }
         alarmOn = data.ringing != 0;
         if (schedule.dirty && readable && now >= retry) {
