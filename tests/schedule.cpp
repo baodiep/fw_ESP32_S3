@@ -113,8 +113,8 @@ int main() {
     assert(entry.enabled && entry.minute == 481 && entry.days == 126 && entry.next == eight + day + 60);
     tap(85, 257);
     tap(430, 83);
-    tap(275, 144);
-    tap(305, 213);
+    tap(275, 120);
+    tap(305, 170);
     tap(330, 279);
     Options expected{60, 70, 1};
     assert(reboot(config).data.options == expected);
