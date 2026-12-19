@@ -39,11 +39,11 @@ inline Lunar lunar(int y, int m, int d) {
 }
 
 enum class Voice { Idle, Listening, Waiting, Playing, Failed, TooShort, Offline, Setup, NoAudio };
-enum class Page { Home, Menu, Alarm, Options, Alert, Wifi, Keys };
+enum class Page { Home, Menu, Alarm, Options, Alert, Wifi, Keys, Update };
 // State of the saved network, and the result of the last attempt from the Wi-Fi page.
 enum class Link : uint8_t { Off, Connecting, Connected };
 enum class Outcome : uint8_t { None, Joining, Joined, WrongPassword, NotFound, Failed };
-enum class Action : uint8_t { None, Scan, Join };
+enum class Action : uint8_t { None, Scan, Join, Check, Install };
 // Xiaozhi cloud: activation check, then a WebSocket per question.
 enum class Assistant : uint8_t { Off, Checking, NeedCode, Ready, Failed };
 struct Talk {
@@ -51,6 +51,21 @@ struct Talk {
     char code[12]{};    // six digits to enter on xiaozhi.me while NeedCode
     char heard[160]{};  // what the server understood
     char reply[240]{};  // the sentence being spoken
+};
+// Firmware update: check the release feed and install, or receive a file
+// uploaded from a phone on the same Wi-Fi.
+enum class Upgrade : uint8_t {
+    Idle, Checking, Latest, Available, NoServer, Downloading, Receiving, Done, Failed, BadFile
+};
+struct UpdateView {
+    Upgrade state{};
+    uint8_t percent{};
+    char running[32]{}, latest[32]{}, address[40]{};
+    // Writing has started: leaving the page or starting again must wait.
+    bool busy() const {
+        return state == Upgrade::Checking || state == Upgrade::Downloading ||
+               state == Upgrade::Receiving || state == Upgrade::Done;
+    }
 };
 struct Network {
     char ssid[33]{};
@@ -129,6 +144,8 @@ enum class Key {
     Reveal,
     Connect,
     Protocol,
+    Update,
+    Check,
     Char0 // Char0 + row * 10 + cell, rows 0-2
 };
 struct Screen {
@@ -145,6 +162,7 @@ struct Screen {
     Entry entry{};
     Action action{};
     Talk talk{};
+    UpdateView update{};
     Page visible() const { return ringing || missed ? Page::Alert : page; }
     bool xiaozhi() const { return info.options.protocol == 0; }
     // While Xiaozhi answers, its text covers the timer row on Home.
@@ -197,9 +215,14 @@ inline Key hit(int x, int y, Page page = Page::Home) {
             return Key::Start;
         return Key::None;
     }
-    if (page == Page::Menu) {
+    if (page == Page::Update) {
         if (y >= 8 && y < 52 && x < 115)
             return Key::Back;
+        return y >= 128 && y < 180 ? Key::Check : Key::None;
+    }
+    if (page == Page::Menu) {
+        if (y >= 8 && y < 52)
+            return x < 115 ? Key::Back : x >= 345 ? Key::Update : Key::None;
         if (y >= 241 && y < 293)
             return x >= 328 ? Key::Wifi : x < 316 ? Key::Options : Key::None;
         if (y >= 61 && y < 241 && (y - 61) % 60 < 52)
@@ -263,11 +286,23 @@ inline void navigate(Screen &v, Schedule &s, Key key, int64_t ms, int64_t epoch)
             v.choices = s.data.options;
             v.page = Page::Options;
         }
+        if (key == Key::Update) {
+            v.page = Page::Update;
+            if (!v.update.busy())
+                v.action = Action::Check;
+        }
         if (key == Key::Wifi) {
             v.wifi.top = 0;
             v.page = Page::Wifi;
             v.action = Action::Scan;
         }
+    } else if (v.page == Page::Update) {
+        if (v.update.busy())
+            return; // the new firmware is being written
+        if (key == Key::Back)
+            v.page = Page::Menu;
+        if (key == Key::Check)
+            v.action = v.update.state == Upgrade::Available ? Action::Install : Action::Check;
     } else if (v.page == Page::Wifi) {
         auto &w = v.wifi;
         if (key == Key::Back)

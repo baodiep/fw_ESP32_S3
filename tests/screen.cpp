@@ -34,6 +34,16 @@ int main() {
     a.choices.protocol = 1;
     render("options-custom.raw");
     a.choices.protocol = 0;
+    a.page = desk::Page::Update;
+    snprintf(a.update.running, sizeof a.update.running, "0.5.0");
+    snprintf(a.update.latest, sizeof a.update.latest, "0.5.1");
+    snprintf(a.update.address, sizeof a.update.address, "http://192.168.1.23");
+    a.update.state = desk::Upgrade::Available;
+    render("update.raw");
+    a.update.state = desk::Upgrade::Receiving;
+    a.update.percent = 42;
+    render("update-progress.raw");
+    a.update = {};
     a.page = desk::Page::Home;
     a.talk.status = desk::Assistant::NeedCode;
     snprintf(a.talk.code, sizeof a.talk.code, "482915");

@@ -153,5 +153,33 @@ int main() {
     assert(c.page == Page::Menu);
     c.info.options.protocol = 1;
     assert(!c.chatting());
-    puts("Calendar, timer, touch, Wi-Fi keyboard and settings tests passed");
+    // Update page: opened from the Menu title bar, checks at once; the big
+    // button installs once a newer version is known; leaving waits for writing.
+    assert(hit(400, 30, Page::Menu) == Key::Update && hit(200, 30, Page::Menu) == Key::None);
+    assert(hit(50, 30, Page::Update) == Key::Back && hit(240, 150, Page::Update) == Key::Check);
+    assert(hit(240, 260, Page::Update) == Key::None);
+    Screen u{};
+    Schedule us{};
+    u.page = Page::Menu;
+    navigate(u, us, Key::Update, 0, 0);
+    assert(u.page == Page::Update && u.action == Action::Check);
+    u.action = Action::None;
+    u.update.state = Upgrade::Available;
+    navigate(u, us, Key::Check, 0, 0);
+    assert(u.action == Action::Install);
+    u.action = Action::None;
+    u.update.state = Upgrade::Downloading;
+    navigate(u, us, Key::Back, 0, 0);
+    navigate(u, us, Key::Check, 0, 0);
+    assert(u.page == Page::Update && u.action == Action::None);
+    u.update.state = Upgrade::Failed;
+    navigate(u, us, Key::Check, 0, 0);
+    assert(u.action == Action::Check);
+    navigate(u, us, Key::Back, 0, 0);
+    assert(u.page == Page::Menu);
+    u.action = Action::None;
+    u.update.state = Upgrade::Receiving; // a phone upload started meanwhile
+    navigate(u, us, Key::Update, 0, 0);
+    assert(u.page == Page::Update && u.action == Action::None);
+    puts("Calendar, timer, touch, Wi-Fi keyboard, settings and update tests passed");
 }

@@ -188,8 +188,9 @@ void draw(const desk::Screen &a, uint16_t *pixels, const unsigned char *font, si
     }
     if (a.page == Page::Menu) {
         button(16, 8, 99, 44, "Về", tile);
-        g.label(266, 30, a.noStorage ? "Lỗi lưu Flash" : "Báo thức và cài đặt",
+        g.label(230, 30, a.noStorage ? "Lỗi lưu Flash" : "Báo thức và cài đặt",
                 a.noStorage ? red : paper);
+        button(345, 8, 119, 44, "Cập nhật", a.update.state == Upgrade::Available ? gold : tile);
         for (int i = 0; i < 3; i++) {
             const auto &alarm = a.info.alarms[i];
             int y = 61 + 60 * i;
@@ -205,6 +206,70 @@ void draw(const desk::Screen &a, uint16_t *pixels, const unsigned char *font, si
         return;
     }
     char name[256];
+    if (a.page == Page::Update) {
+        const auto &u = a.update;
+        button(16, 8, 99, 44, "Về", u.busy() ? ink : tile);
+        g.label(290, 30, "Cập nhật firmware");
+        snprintf(s, sizeof s, "Đang chạy v%s", u.running);
+        g.label(240, 72, s);
+        const char *format = "";
+        unsigned color = gold;
+        switch (u.state) {
+        case Upgrade::Checking:
+            format = "Đang kiểm tra bản mới...";
+            break;
+        case Upgrade::Latest:
+            format = "Đang dùng bản mới nhất", color = aqua;
+            break;
+        case Upgrade::Available:
+            format = "Có bản mới v%s";
+            break;
+        case Upgrade::NoServer:
+            format = "Không đọc được máy chủ cập nhật", color = red;
+            break;
+        case Upgrade::Downloading:
+            format = "Đang tải và ghi • %d%%";
+            break;
+        case Upgrade::Receiving:
+            format = "Đang nhận tệp từ điện thoại • %d%%";
+            break;
+        case Upgrade::Done:
+            format = "Xong • Đang khởi động lại", color = aqua;
+            break;
+        case Upgrade::Failed:
+            format = "Ghi không thành công • Bản cũ vẫn chạy", color = red;
+            break;
+        case Upgrade::BadFile:
+            format = "Tệp không phải firmware của mạch này", color = red;
+            break;
+        default:
+            break;
+        }
+        if (u.state == Upgrade::Available)
+            snprintf(s, sizeof s, format, u.latest);
+        else if (u.state == Upgrade::Downloading || u.state == Upgrade::Receiving)
+            snprintf(s, sizeof s, format, u.percent);
+        else
+            snprintf(s, sizeof s, "%s", format);
+        g.label(240, 104, s, color);
+        if (u.state == Upgrade::Downloading || u.state == Upgrade::Receiving) {
+            g.box(16, 128, 448, 52, 12, tile);
+            if (u.percent)
+                g.box(16, 128, std::max(24, 448 * u.percent / 100), 52, 12, aqua);
+        } else if (u.state == Upgrade::Available) {
+            snprintf(s, sizeof s, "Cài bản v%s", u.latest);
+            button(16, 128, 448, 52, s, aqua);
+        } else
+            button(16, 128, 448, 52, u.busy() ? "Đang kiểm tra..." : "Kiểm tra bản mới", tile);
+        if (!a.online)
+            g.label(240, 236, "Kết nối Wi-Fi để cập nhật", gold);
+        else if (u.address[0]) {
+            g.label(240, 214, "Hoặc tải tệp .bin lên từ điện thoại", paper);
+            g.label(240, 244, "cùng Wi-Fi, mở trình duyệt vào:", paper);
+            g.label(240, 284, u.address, aqua);
+        }
+        return;
+    }
     if (a.page == Page::Wifi) {
         const auto &w = a.wifi;
         button(16, 8, 99, 44, "Về", tile);

@@ -2,7 +2,7 @@ name: Build firmware
 
 on:
   push:
-    branches: [main, wifi-picker, xiaozhi]
+    branches: [main, wifi-picker, xiaozhi, ota]
     paths-ignore: ["dist/**", "**.md", "docs/**"]
   pull_request:
   workflow_dispatch:
@@ -11,8 +11,8 @@ permissions:
   contents: write
 
 env:
-  IMAGE: FNK0104N-ST77922-v0.4.0.bin
-  PRERELEASE: v0.4.0-rc1
+  IMAGE: FNK0104N-ST77922-v0.5.0.bin
+  PRERELEASE: v0.5.0-rc1
 
 jobs:
   build:
@@ -47,6 +47,14 @@ jobs:
             python -m esptool --chip esp32s3 merge_bin -o ../dist/${{ env.IMAGE }} @flash_args &&
             cd ../dist && sha256sum *.bin > SHA256SUMS && cat SHA256SUMS
 
+      - name: OTA feed (update.json and the app image)
+        run: |
+          mkdir -p ota && cp build/fw_ESP32_S3.bin ota/
+          version=$(sed -n 's/^set(PROJECT_VER "\(.*\)")/\1/p' CMakeLists.txt)
+          printf '{"version":"%s","url":"https://github.com/%s/releases/download/ota/fw_ESP32_S3.bin","size":%d}\n' \
+            "$version" "$GITHUB_REPOSITORY" "$(stat -c%s ota/fw_ESP32_S3.bin)" > ota/update.json
+          cat ota/update.json
+
       - name: Python tests (gateway, upgrade)
         run: |
           python -m pip install -r gateway/requirements.txt
@@ -59,23 +67,42 @@ jobs:
             dist/${{ env.IMAGE }}
             dist/SHA256SUMS
             previews/*.png
+            ota/*
             dependencies.lock
 
       - name: Publish pre-release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/xiaozhi'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/ota'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.PRERELEASE }}
           target_commitish: ${{ github.sha }}
-          name: v0.4.0 (thử nghiệm) · Trợ lý Xiaozhi
+          name: v0.5.0 (thử nghiệm) · Cập nhật qua Wi-Fi
           prerelease: true
           overwrite_files: true
           body: |
-            Bản thử nghiệm cho Freenove FNK0104N (ST77922, Flash 16 MB). Nạp bằng `tools/flash.py COMx --upgrade` để giữ cấu hình.
+            Bản thử nghiệm cho Freenove FNK0104N (ST77922, Flash 16 MB). Bản này đổi bảng phân vùng sang 2 vùng OTA:
+            lần đầu nạp qua cáp bằng `tools/flash.py COMx --upgrade` (giữ Wi-Fi và báo thức). Từ đó trở đi cập nhật trong Cài đặt → Cập nhật.
             Commit: ${{ github.sha }}
           files: |
             dist/${{ env.IMAGE }}
             dist/SHA256SUMS
-            previews/options-custom.png
-            previews/activate.png
+            ota/fw_ESP32_S3.bin
+            previews/update.png
+            previews/update-progress.png
             previews/chat.png
+
+      - name: Publish the OTA feed
+        if: github.event_name == 'push' && github.ref == 'refs/heads/ota'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ota
+          target_commitish: ${{ github.sha }}
+          name: Kênh cập nhật qua Wi-Fi
+          prerelease: true
+          overwrite_files: true
+          body: |
+            Mạch đọc update.json ở đây khi bấm Kiểm tra bản mới. Không cần tải tay.
+            Commit: ${{ github.sha }}
+          files: |
+            ota/update.json
+            ota/fw_ESP32_S3.bin

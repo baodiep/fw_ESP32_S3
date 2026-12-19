@@ -1,5 +1,6 @@
 #include "board.h"
 #include "network.h"
+#include "ota.h"
 #include "storage.h"
 #include "xiaozhi.h"
 #include "esp_timer.h"
@@ -188,8 +189,9 @@ extern "C" void app_main() {
     int64_t since = 0, changed = 0, retry = 0;
     time_t previous = -1;
     int brightness = -1;
-    unsigned wifiSeen = ~0u, talkSeen = ~0u;
-    bool bootReady = false;
+    unsigned wifiSeen = ~0u, talkSeen = ~0u, updateSeen = ~0u;
+    bool bootReady = false, confirmed = false;
+    const int64_t started = ms();
     for (;;) {
         int64_t now = ms();
         time_t epoch = time(nullptr);
@@ -228,7 +230,23 @@ extern "C" void app_main() {
             net::join(view.entry.ssid, view.entry.text);
             view.entry = Entry{}; // do not keep the password in the UI state
         }
+        if (view.action == Action::Check)
+            ota::check();
+        if (view.action == Action::Install)
+            ota::install();
         view.action = Action::None;
+        ota::serve(view.page == Page::Update && net::connected());
+        if (auto r = ota::revision(); r != updateSeen) {
+            updateSeen = r;
+            ota::snapshot(view.update);
+            redraw = true;
+        }
+        // A new image boots once on trial; the bootloader returns to the
+        // previous one unless this loop keeps running for 20 s.
+        if (!confirmed && now - started >= 20000) {
+            ota::confirm();
+            confirmed = true;
+        }
         if (auto r = net::revision(); r != wifiSeen) {
             wifiSeen = r;
             net::snapshot(view.wifi);

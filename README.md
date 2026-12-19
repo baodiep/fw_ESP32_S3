@@ -1,12 +1,23 @@
 # fw_ESP32_S3 · Freenove FNK0104N
 
-Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch**. Phiên bản 0.4.0 dùng ESP-IDF 5.5.2 và C++.
+Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch**. Phiên bản 0.5.0 dùng ESP-IDF 5.5.2 và C++.
 
 > Đã biên dịch cho ESP32-S3 và kiểm tra tệp nạp. Chưa nạp trên bo vật lý hoặc gọi dịch vụ AI thật. Chỉ sử dụng sau khi xác nhận đúng mã FNK0104N, ST77922 và Flash 16 MB.
 
 ![Giao diện mô phỏng 480×320 khi đã cấu hình API](docs/screen.png)
 
-## Có gì mới trong v0.4.0?
+## Có gì mới trong v0.5.0?
+
+**Cập nhật firmware qua Wi-Fi.** Vào **Cài đặt → Cập nhật** (góc trên bên phải). Có hai cách, đều giữ nguyên Wi-Fi, báo thức và liên kết Xiaozhi:
+
+- **Tự tải:** máy đọc `update.json` trong release `ota` của repo này, báo **Có bản mới vX** rồi chạm **Cài bản vX**. Cách này cần repo (hoặc release) để công khai; khi repo riêng tư máy sẽ báo *Không đọc được máy chủ cập nhật*.
+- **Tải tệp từ điện thoại:** màn hình Cập nhật hiện địa chỉ như `http://192.168.1.23`. Mở địa chỉ đó trên điện thoại hoặc máy tính cùng mạng Wi-Fi, chọn tệp `.bin` tải từ GitHub Releases (bản đầy đủ `FNK0104N-ST77922-…bin` hoặc `fw_ESP32_S3.bin`) rồi chạm **Tải lên mạch**. Máy chỉ nghe khi đang mở trang Cập nhật.
+
+Máy ghi bản mới vào vùng còn lại, kiểm tra mã băm, rồi khởi động lại. Nếu bản mới không chạy được 20 giây sau khi khởi động, bootloader tự quay về bản cũ. Tệp không phải firmware của máy này bị từ chối.
+
+**Lần đầu lên v0.5.0 phải nạp qua cáp** vì bảng phân vùng đổi sang 2 vùng OTA (NVS giữ nguyên vị trí). Dùng `tools/flash.py COMx --upgrade` như phần dưới: công cụ ghi bootloader, bảng phân vùng và ứng dụng, chừa lại NVS.
+
+## Có gì trong v0.4.0?
 
 **Trò chuyện với trợ lý Xiaozhi.** Máy dùng server xiaozhi.me (`api.tenclass.net`) theo giao thức WebSocket của Xiaozhi: giọng nói mã hóa Opus 16 kHz, câu trả lời phát ngay khi về, câu bạn hỏi và câu trợ lý đang nói hiện trên màn hình. Giữ nút **Giữ để hỏi AI** hoặc BOOT, nói rồi thả.
 
@@ -38,11 +49,11 @@ Màn hình chính nói rõ lý do chưa có giờ: chưa cài Wi-Fi, đang kết
 | Thử mic và loa | Khi chọn Custom mà chưa có URL API, giữ nút trên màn hình hoặc BOOT rồi nói và thả để nghe lại. Xử lý tại chỗ, không cần Wi-Fi |
 | Hỏi AI | Mặc định dùng Xiaozhi, cần Wi-Fi. Với Custom, khi đã cấu hình API, giữ nút Giữ để hỏi AI hoặc BOOT, đợi báo đang nghe rồi nói. Thả để gửi. Tự kết thúc sau 12 giây, phát câu trả lời tối đa 45 giây |
 
-Trong **Cài đặt**, có thể đặt ba báo thức theo từng ngày trong tuần, chỉnh độ sáng, âm lượng và giao diện sáng/tối. Lịch sử hỏi đáp tùy chọn mặc định tắt. Chưa hỗ trợ OTA và kích hoạt bằng từ khóa.
+Trong **Cài đặt**, có thể đặt ba báo thức theo từng ngày trong tuần, chỉnh độ sáng, âm lượng và giao diện sáng/tối. Lịch sử hỏi đáp tùy chọn mặc định tắt. Chưa hỗ trợ kích hoạt bằng từ khóa.
 
-## Nâng cấp từ v0.1.0–v0.3.0 hoặc cài lại v0.4.0
+## Nâng cấp qua cáp từ v0.1.0–v0.4.0 hoặc cài lại v0.5.0
 
-Tải và giải nén kho mới. Dùng Python và esptool 5.x như phần dưới, thay COM5 theo máy. Lệnh này chỉ cho phép nâng cấp khi bản sao Flash cho thấy đúng ứng dụng và bảng phân vùng khớp. Công cụ sao lưu rồi ghi riêng ứng dụng tại 0x10000 để giữ vùng NVS, bao gồm Wi-Fi và API. Không thể khôi phục hẹn đếm ngược vốn chỉ có trong RAM ở v0.1.0.
+Tải và giải nén kho mới. Dùng Python và esptool 5.x như phần dưới, thay COM5 theo máy. Lệnh này chỉ cho phép nâng cấp khi bản sao Flash cho thấy đúng ứng dụng (ở bất kỳ vùng nào) và vùng NVS ở cùng vị trí trong bảng phân vùng mới. Công cụ sao lưu rồi ghi mọi thứ trừ NVS, bao gồm Wi-Fi và API. Sau khi nạp, máy chạy từ vùng ota_0. Không thể khôi phục hẹn đếm ngược vốn chỉ có trong RAM ở v0.1.0.
 
 ```powershell
 .\.venv\Scripts\python.exe tools\flash.py COM5 --upgrade
@@ -74,7 +85,7 @@ Thiết bị lưu thông tin vào NVS rồi tự khởi động lại. NVS bản
 
 ## Tệp nạp và khôi phục
 
-- [FNK0104N-ST77922-v0.4.0.bin](dist/FNK0104N-ST77922-v0.4.0.bin) là ảnh gộp gồm bootloader, bảng phân vùng và ứng dụng, dùng địa chỉ **0x0**. [Đối chiếu SHA-256](dist/SHA256SUMS).
+- [FNK0104N-ST77922-v0.5.0.bin](dist/FNK0104N-ST77922-v0.5.0.bin) là ảnh gộp gồm bootloader, bảng phân vùng và ứng dụng, dùng địa chỉ **0x0**. [Đối chiếu SHA-256](dist/SHA256SUMS).
 - Nếu muốn khôi phục, dùng đúng tệp sao lưu của chính bo đó, thay tên tệp và COM thực tế. Lệnh sau ghi lại toàn bộ Flash.
 
 ```powershell

@@ -5,6 +5,7 @@ USB-Serial/JTAG port, so the backup is read in 1 MB parts with retries.
 """
 import argparse
 import hashlib
+import struct
 from importlib import metadata
 from pathlib import Path
 import subprocess
@@ -14,7 +15,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SIZE = 16 * 1024 * 1024
-NAME = 'FNK0104N-ST77922-v0.4.0.bin'
+NAME = 'FNK0104N-ST77922-v0.5.0.bin'
 
 
 def verify():
@@ -23,20 +24,50 @@ def verify():
     data = image.read_bytes()
     if name != NAME or hashlib.sha256(data).hexdigest() != digest:
         sys.exit("Sai mã SHA-256. Hãy tải lại bản phát hành.")
-    if len(data) <= 65536 or data[0] != 0xe9 or data[65536] != 0xe9:
+    apps = [offset for kind, _, offset, _ in partitions(data) if kind == 0]
+    if not apps or len(data) <= apps[0] or data[0] != 0xe9 or data[apps[0]] != 0xe9:
         sys.exit("Thiếu bootloader hoặc chương trình.")
     return image
 
 
-APP = 0x10000
+TABLE = 0x8000
+
+
+def partitions(data):
+    """(type, subtype, offset, size) of each entry in the partition table."""
+    found = []
+    for at in range(TABLE, TABLE + 0xc00, 32):
+        entry = data[at:at + 32]
+        if len(entry) < 32 or entry[:2] != b'\xaa\x50':
+            break
+        kind, sub, offset, size = struct.unpack_from('<BBII', entry, 2)
+        found.append((kind, sub, offset, size))
+    return found
+
+
+def nvs(data):
+    return next(((o, s) for kind, sub, o, s in partitions(data) if (kind, sub) == (1, 2)), None)
+
+
+def ours(data, offset):
+    # ESP-IDF app descriptor follows the image and first segment headers.
+    name = offset + 80
+    return data[offset:offset + 1] == b'\xe9' and data[name:name + 32].split(b'\0')[0] == b'fw_ESP32_S3'
 
 
 def compatible(backup, new):
-    # ESP-IDF app descriptor follows the image and first segment headers.
-    name = APP + 80
-    return (len(backup) == SIZE and backup[APP] == 0xe9
-            and backup[name:name+32].split(b'\0')[0] == b'fw_ESP32_S3'
-            and backup[0x8000:0x9000] == new[0x8000:0x9000])
+    """True when the board runs this firmware (in any app slot) and the new
+    partition table keeps NVS where it is, so only NVS needs to be skipped."""
+    apps = [o for kind, _, o, _ in partitions(backup) if kind == 0]
+    return (len(backup) == SIZE and nvs(new) is not None and nvs(backup) == nvs(new)
+            and any(ours(backup, o) for o in apps))
+
+
+def pieces(new):
+    """Everything except NVS: bootloader and table before it, then otadata
+    and the app after it. The fresh otadata makes the board boot ota_0."""
+    start, size = nvs(new)
+    return [(0, new[:start]), (start + size, new[start + size:])]
 
 
 CHUNK = 0x100000
@@ -108,15 +139,17 @@ def flash(port, upgrade=False):
     if input('Xác nhận đúng FNK0104N ST77922. Gõ NAP để thay firmware hiện có: ').strip() != 'NAP':
         sys.exit("Đã hủy. Firmware cũ vẫn còn.")
     with tempfile.TemporaryDirectory() as tmp:
-        offset = '0x0'
+        args = ['0x0', image]
         if is_ours:
-            image = Path(tmp) / 'app.bin'
-            image.write_bytes(data[APP:])
-            offset = hex(APP)
+            args = []
+            for offset, part in pieces(data):
+                path = Path(tmp) / f'{offset:07x}.bin'
+                path.write_bytes(part)
+                args += [hex(offset), path]
         # Stay in the bootloader until verified: once the app runs it writes
         # NVS, and verifying a merged image at 0x0 would then report a mismatch.
-        run('--after', 'no-reset', 'write-flash', offset, image)
-        run('verify-flash', offset, image)
+        run('--after', 'no-reset', 'write-flash', *args)
+        run('verify-flash', *args)
     print("Đã xác minh dữ liệu sau khi nạp. Bo tự khởi động lại; nếu màn hình chưa sáng, bấm RESET.")
 
 
