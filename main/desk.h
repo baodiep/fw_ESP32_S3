@@ -1,5 +1,7 @@
 #pragma once
 #include "schedule.h"
+#include "games.h"
+#include "stations.h"
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -39,7 +41,8 @@ inline Lunar lunar(int y, int m, int d) {
 }
 
 enum class Voice { Idle, Listening, Waiting, Playing, Failed, TooShort, Offline, Setup, NoAudio };
-enum class Page { Home, Menu, Alarm, Options, Alert, Wifi, Keys, Update };
+enum class Page { Home, Menu, Alarm, Options, Alert, Wifi, Keys, Update,
+                  Apps, Radio, Merge, Sudoku, Rest, Saver };
 // State of the saved network, and the result of the last attempt from the Wi-Fi page.
 enum class Link : uint8_t { Off, Connecting, Connected };
 enum class Outcome : uint8_t { None, Joining, Joined, WrongPassword, NotFound, Failed };
@@ -67,6 +70,18 @@ struct UpdateView {
                state == Upgrade::Receiving || state == Upgrade::Done;
     }
 };
+enum class Tune : uint8_t { Off, Connecting, Playing, Retrying, NoMemory };
+struct RadioView {
+    int station = -1;
+    Tune state{};
+};
+// Saved apart from the schedule so older firmware still reads that record.
+struct Extras {
+    uint8_t version = 1, rest = 2, reserved[2]{};
+    uint32_t best = 0; // highest score in "Gộp số"
+    bool valid() const { return version == 1 && rest < 5; }
+};
+constexpr int restMinutes[5] = {0, 1, 5, 10, 30};
 struct Network {
     char ssid[33]{};
     int8_t rssi{};
@@ -146,7 +161,52 @@ enum class Key {
     Protocol,
     Update,
     Check,
-    Char0 // Char0 + row * 10 + cell, rows 0-2
+    Apps,
+    Radio,
+    Merge,
+    Sudoku,
+    Rest,
+    RestNow,
+    Stop,
+    New,
+    Undo,
+    Level,
+    SlideLeft, // same order as games::Way
+    SlideRight,
+    SlideUp,
+    SlideDown,
+    Char0,                 // Char0 + row * 10 + cell, rows 0-2
+    Cell0 = Char0 + 30,    // Sudoku cells, row by row
+    Station0 = Cell0 + 81, // stations.h
+    Digit1 = Station0 + stationCount,
+    Rest0 = Digit1 + 9 // restMinutes
+};
+// Board geometry shared by touch and drawing.
+constexpr int mergeLeft = 8, mergeTop = 8, mergeX = 70, mergeY = 76;
+constexpr int sudokuLeft = 7, sudokuTop = 7, sudokuCell = 34;
+constexpr int padLeft = 324, padTop = 58, padX = 50, padY = 50;
+// Turns a finger's path over the board into one slide per touch.
+struct Swipe {
+    bool down{}, used{};
+    int x{}, y{};
+    Key update(bool touching, int px, int py) {
+        if (!touching) {
+            down = false;
+            return Key::None;
+        }
+        if (!down) {
+            down = true;
+            used = px >= mergeLeft + games::Merge::cols * mergeX;
+            x = px, y = py;
+        }
+        int dx = px - x, dy = py - y;
+        if (used || std::max(std::abs(dx), std::abs(dy)) < 36)
+            return Key::None;
+        used = true;
+        if (std::abs(dx) > std::abs(dy))
+            return dx < 0 ? Key::SlideLeft : Key::SlideRight;
+        return dy < 0 ? Key::SlideUp : Key::SlideDown;
+    }
 };
 struct Screen {
     std::tm now{};
@@ -163,7 +223,17 @@ struct Screen {
     Action action{};
     Talk talk{};
     UpdateView update{};
-    Page visible() const { return ringing || missed ? Page::Alert : page; }
+    RadioView radio{};
+    int tuned = -1; // the station the user wants, -1 for none
+    Extras extras{};
+    bool extrasDirty{}, resting{};
+    bool sure{}; // "new game" was tapped once during a game
+    uint32_t seed = 1;
+    games::Merge merge{};
+    games::Sudoku sudoku{};
+    Page visible() const {
+        return ringing || missed ? Page::Alert : resting ? Page::Saver : page;
+    }
     bool xiaozhi() const { return info.options.protocol == 0; }
     // While Xiaozhi answers, its text covers the timer row on Home.
     bool chatting() const {
@@ -174,6 +244,29 @@ struct Screen {
 inline Key hit(int x, int y, Page page = Page::Home) {
     if (page == Page::Alert)
         return Key::Dismiss;
+    if (page == Page::Saver)
+        return Key::Dismiss; // any touch wakes the screen
+    if (page == Page::Merge) {
+        if (x < 366)
+            return Key::None; // slides come from Swipe
+        return y >= 8 && y < 52      ? Key::Back
+               : y >= 212 && y < 256 ? Key::Undo
+               : y >= 264 && y < 312 ? Key::New
+                                     : Key::None;
+    }
+    if (page == Page::Sudoku) {
+        int c = (x - sudokuLeft) / sudokuCell, r = (y - sudokuTop) / sudokuCell;
+        if (x >= sudokuLeft && y >= sudokuTop && c < 9 && r < 9)
+            return Key(int(Key::Cell0) + r * 9 + c);
+        if (x < padLeft)
+            return Key::None;
+        if (y >= 7 && y < 51)
+            return x < padLeft + 72 ? Key::Back : Key::Erase;
+        c = (x - padLeft) / padX, r = (y - padTop) / padY;
+        if (y >= padTop && r < 3 && c < 3)
+            return Key(int(Key::Digit1) + r * 3 + c);
+        return y >= 216 && y < 260 ? Key::Level : y >= 268 && y < 313 ? Key::New : Key::None;
+    }
     if (page == Page::Keys) {
         // The keyboard uses the full width so each key stays finger-sized.
         if (y >= 6 && y < 48)
@@ -207,13 +300,39 @@ inline Key hit(int x, int y, Page page = Page::Home) {
             return x < 333 ? Key::Ask : x >= 345 ? Key::Menu : Key::None;
         if (y < 179 || y >= 233)
             return Key::None;
-        if (x < 76)
+        if (x < 68)
             return Key::Minus;
-        if (x >= 201 && x < 261)
+        if (x >= 164 && x < 212)
             return Key::Plus;
-        if (x >= 275)
+        if (x >= 220 && x < 336)
             return Key::Start;
+        return x >= 345 ? Key::Apps : Key::None;
+    }
+    if (page == Page::Apps) {
+        if (y >= 8 && y < 52 && x < 115)
+            return Key::Back;
+        int r = (y - 64) / 124;
+        if (y < 64 || r > 1 || (y - 64) % 124 >= 116 || (x >= 234 && x < 246))
+            return Key::None;
+        return Key(int(Key::Radio) + r * 2 + (x >= 246));
+    }
+    if (page == Page::Radio) {
+        if (y >= 8 && y < 52)
+            return x < 115 ? Key::Back : x >= 345 ? Key::Stop : Key::None;
+        if (y >= 92 && y < 92 + 4 * 44 && (y - 92) % 44 < 40 && (x - 16) % 152 < 144) {
+            int i = (y - 92) / 44 * 3 + (x - 16) / 152;
+            return i < stationCount ? Key(int(Key::Station0) + i) : Key::None;
+        }
+        if (y >= 272 && y < 314)
+            return x < 106 ? Key::Minus : x >= 374 ? Key::Plus : Key::None;
         return Key::None;
+    }
+    if (page == Page::Rest) {
+        if (y >= 8 && y < 52 && x < 115)
+            return Key::Back;
+        if (y >= 116 && y < 168 && (x - 16) % 91 < 84)
+            return Key(int(Key::Rest0) + (x - 16) / 91);
+        return y >= 230 && y < 288 ? Key::RestNow : Key::None;
     }
     if (page == Page::Update) {
         if (y >= 8 && y < 52 && x < 115)
@@ -265,11 +384,15 @@ inline Key hit(int x, int y, Page page = Page::Home) {
 inline void navigate(Screen &v, Schedule &s, Key key, int64_t ms, int64_t epoch) {
     if (key == Key::None)
         return;
+    const bool sure = v.sure;
+    v.sure = false;
     if (v.page == Page::Home) {
         if (v.chatting() && key != Key::Menu)
             return; // the timer buttons are hidden under the answer
         if (key == Key::Menu)
             v.page = Page::Menu;
+        if (key == Key::Apps)
+            v.page = Page::Apps;
         if (key == Key::Start)
             s.toggle(v.minutes, ms, epoch);
         if (!s.data.deadline && (key == Key::Minus || key == Key::Plus))
@@ -295,6 +418,85 @@ inline void navigate(Screen &v, Schedule &s, Key key, int64_t ms, int64_t epoch)
             v.wifi.top = 0;
             v.page = Page::Wifi;
             v.action = Action::Scan;
+        }
+    } else if (v.page == Page::Apps) {
+        if (key == Key::Back)
+            v.page = Page::Home;
+        if (key == Key::Radio)
+            v.page = Page::Radio;
+        if (key == Key::Rest)
+            v.page = Page::Rest;
+        if (key == Key::Merge) {
+            v.page = Page::Merge;
+            if (!v.merge.started)
+                v.merge.begin(v.seed);
+        }
+        if (key == Key::Sudoku) {
+            v.page = Page::Sudoku;
+            if (!v.sudoku.started)
+                v.sudoku.begin(v.seed);
+        }
+    } else if (v.page == Page::Radio) {
+        if (key == Key::Back)
+            v.page = Page::Apps;
+        if (key == Key::Stop)
+            v.tuned = -1;
+        if (key == Key::Minus || key == Key::Plus) {
+            auto &volume = s.data.options.volume;
+            volume = uint8_t(std::clamp(volume + (key == Key::Plus ? 5 : -5), 0, 100));
+            s.dirty = true;
+        }
+        int i = int(key) - int(Key::Station0);
+        if (i >= 0 && i < stationCount)
+            v.tuned = v.tuned == i ? -1 : i;
+    } else if (v.page == Page::Merge) {
+        auto &m = v.merge;
+        if (key >= Key::SlideLeft && key <= Key::SlideDown)
+            m.move(games::Way(int(key) - int(Key::SlideLeft)), v.seed);
+        if (key == Key::Undo)
+            m.undo();
+        // Written to flash when a game ends or is left, not on every move.
+        if (m.over || key == Key::Back || key == Key::New)
+            if (m.score > v.extras.best) {
+                v.extras.best = m.score;
+                v.extrasDirty = true;
+            }
+        if (key == Key::New) {
+            if (m.over || !m.score || sure)
+                m.begin(v.seed);
+            else
+                v.sure = true;
+        }
+        if (key == Key::Back)
+            v.page = Page::Apps;
+    } else if (v.page == Page::Sudoku) {
+        auto &g = v.sudoku;
+        if (key == Key::Back)
+            v.page = Page::Apps;
+        if (key == Key::Level)
+            g.level = uint8_t((g.level + 1) % games::Sudoku::levels);
+        if (key == Key::Erase)
+            g.put(0);
+        if (key == Key::New) {
+            if (g.solved || !memcmp(g.given, g.value, sizeof g.given) || sure)
+                g.begin(v.seed);
+            else
+                v.sure = true;
+        }
+        int i = int(key) - int(Key::Cell0), d = int(key) - int(Key::Digit1);
+        if (i >= 0 && i < 81)
+            g.selected = int8_t(i);
+        if (d >= 0 && d < 9)
+            g.put(d + 1);
+    } else if (v.page == Page::Rest) {
+        if (key == Key::Back)
+            v.page = Page::Apps;
+        if (key == Key::RestNow)
+            v.resting = true;
+        int i = int(key) - int(Key::Rest0);
+        if (i >= 0 && i < 5 && v.extras.rest != i) {
+            v.extras.rest = uint8_t(i);
+            v.extrasDirty = true;
         }
     } else if (v.page == Page::Update) {
         if (v.update.busy())

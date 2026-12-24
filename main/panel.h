@@ -8,14 +8,19 @@ inline void rotate(const uint16_t *src, uint16_t *dst) {
         for (int y = 0; y < rows; y++)
             dst[x * rows + rows - 1 - y] = src[y * 480 + x];
 }
-inline desk::Key decode(const uint8_t *p, unsigned points, desk::Page page = desk::Page::Home) {
+// Finds the first finger in a touch report, in landscape coordinates.
+inline bool locate(const uint8_t *p, unsigned points, int &x, int &y) {
     for (unsigned n = 0; n < points; n++, p += 7) {
         if (!(p[0] & 0x80))
             continue;
         int px = ((p[0] & 63) << 8) | p[1], py = ((p[2] & 63) << 8) | p[3];
         if (px < 320 && py < 480)
-            return desk::hit(py, 319 - px, page);
+            return x = py, y = 319 - px, true;
     }
-    return desk::Key::None;
+    return false;
+}
+inline desk::Key decode(const uint8_t *p, unsigned points, desk::Page page = desk::Page::Home) {
+    int x, y;
+    return locate(p, points, x, y) ? desk::hit(x, y, page) : desk::Key::None;
 }
 } // namespace fnk

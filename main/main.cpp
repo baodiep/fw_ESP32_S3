@@ -1,10 +1,12 @@
 #include "board.h"
 #include "network.h"
 #include "ota.h"
+#include "radio.h"
 #include "storage.h"
 #include "xiaozhi.h"
 #include "esp_timer.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -96,7 +98,7 @@ void record(void *) {
 }
 void speaker(void *) {
     // This task is the sole writer to I2S. Timers work during an HTTPS request.
-    int16_t beep[320];
+    int16_t beep[320], music[320];
     int applied = 55;
     for (int i = 0; i < 320; i++)
         beep[i] = i % 20 < 10 ? 3400 : -3400;
@@ -134,6 +136,9 @@ void speaker(void *) {
             answerSize = 0;
             if (state == Voice::Playing)
                 state = ok ? Voice::Idle : Voice::Failed;
+        } else if (auto s = state.load(); (s == Voice::Idle || s >= Voice::Failed) &&
+                                         radio::pull(music, 320)) {
+            board::play(music, sizeof music);
         } else
             pauseMs(15);
     }
@@ -179,7 +184,9 @@ extern "C" void app_main() {
         ESP_LOGW("desk", "Audio unavailable, visual timer active");
     Schedule schedule{};
     const bool readable = storage::load(schedule);
-    Screen view{};
+    static Screen view{}; // the games make it large for this stack
+    storage::loadExtras(view.extras);
+    Swipe swipe{};
     view.noStorage = !readable;
     useXiaozhi = schedule.data.options.protocol == 0;
     xz::enable(useXiaozhi);
@@ -189,9 +196,10 @@ extern "C" void app_main() {
     int64_t since = 0, changed = 0, retry = 0;
     time_t previous = -1;
     int brightness = -1;
-    unsigned wifiSeen = ~0u, talkSeen = ~0u, updateSeen = ~0u;
+    unsigned wifiSeen = ~0u, talkSeen = ~0u, updateSeen = ~0u, radioSeen = ~0u;
     bool bootReady = false, confirmed = false;
     const int64_t started = ms();
+    int64_t touched = started;
     for (;;) {
         int64_t now = ms();
         time_t epoch = time(nullptr);
@@ -207,6 +215,14 @@ extern "C" void app_main() {
         if (!board::held())
             bootReady = true;
         Key k = bootReady && board::held() ? Key::Ask : board::touch(view.visible());
+        view.seed = esp_random();
+        int fx, fy;
+        bool finger = board::finger(fx, fy);
+        if (Key slide = swipe.update(finger && view.visible() == Page::Merge, fx, fy);
+            slide != Key::None) {
+            navigate(view, schedule, slide, now, epoch);
+            redraw = true;
+        }
         if (k != candidate) {
             candidate = k;
             since = now;
@@ -216,8 +232,11 @@ extern "C" void app_main() {
             if (last == Key::None && k != Key::None) {
                 if (data.ringing || data.missed)
                     schedule.dismiss();
-                else if (k == Key::Ask)
+                else if (k == Key::Ask) {
+                    view.resting = false;
                     ask();
+                } else if (view.resting)
+                    view.resting = false; // this touch only wakes the screen
                 else
                     navigate(view, schedule, k, now, epoch);
                 redraw = true;
@@ -266,6 +285,28 @@ extern "C" void app_main() {
             redraw = true;
         }
         alarmOn = data.ringing != 0;
+        auto voice = state.load();
+        const bool talking = voice == Voice::Listening || voice == Voice::Waiting || voice == Voice::Playing;
+        radio::hold(alarmOn || talking || view.update.busy());
+        if (!radio::play(view.tuned))
+            view.tuned = -1;
+        if (auto r = radio::revision(); r != radioSeen) {
+            radioSeen = r;
+            radio::snapshot(view.radio);
+            redraw = true;
+        }
+        if (view.extrasDirty) {
+            view.extrasDirty = false;
+            if (readable && !storage::saveExtras(view.extras))
+                ESP_LOGW("desk", "Extras not saved");
+        }
+        if (k != Key::None || finger || talking || data.ringing || data.missed || view.update.busy())
+            touched = now;
+        if (int minutes = restMinutes[view.extras.rest]; minutes && !view.resting &&
+                                                         now - touched >= minutes * 60000LL) {
+            view.resting = true;
+            redraw = true;
+        }
         if (schedule.dirty && readable && now >= retry) {
             view.noStorage = !storage::commit(schedule);
             retry = view.noStorage ? now + 10000 : 0;
@@ -295,8 +336,9 @@ extern "C" void app_main() {
             const auto &opts = view.visible() == Page::Options ? view.choices : data.options;
             requestedVolume = opts.volume;
             board::show(view);
-            if (brightness != opts.brightness) {
-                brightness = opts.brightness;
+            int light = view.visible() == Page::Saver ? std::max(5, opts.brightness / 5) : opts.brightness;
+            if (brightness != light) {
+                brightness = light;
                 board::brightness(brightness);
             }
             previous = epoch;

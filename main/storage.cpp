@@ -32,4 +32,13 @@ bool commit(desk::Schedule &schedule) {
     schedule.dirty = false;
     return true;
 }
+void loadExtras(desk::Extras &extras) {
+    desk::Extras saved{};
+    size_t length = sizeof saved;
+    if (nvs_get_blob(handle, "extras", &saved, &length) == ESP_OK && length == sizeof saved && saved.valid())
+        extras = saved;
+}
+bool saveExtras(const desk::Extras &extras) {
+    return nvs_set_blob(handle, "extras", &extras, sizeof extras) == ESP_OK && nvs_commit(handle) == ESP_OK;
+}
 } // namespace storage

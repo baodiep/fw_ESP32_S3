@@ -1,5 +1,6 @@
 #include "ui.h"
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <vector>
 int main() {
@@ -83,4 +84,42 @@ int main() {
     snprintf(a.entry.ssid, sizeof a.entry.ssid, "Cafe Sach");
     snprintf(a.entry.text, sizeof a.entry.text, "matkhau@2026");
     render("keys.raw");
+    a.page = desk::Page::Apps;
+    a.extras.best = 5312;
+    render("apps.raw");
+    a.page = desk::Page::Radio;
+    a.tuned = a.radio.station = 5;
+    a.radio.state = desk::Tune::Playing;
+    render("radio.raw");
+    a.page = desk::Page::Home;
+    a.clockReady = true;
+    a.minutes = 120;
+    render("home-radio.raw");
+    a.resting = true;
+    render("rest.raw");
+    a.resting = false;
+    a.page = desk::Page::Rest;
+    render("rest-settings.raw");
+    a.page = desk::Page::Merge;
+    a.merge.started = a.merge.canUndo = true;
+    a.merge.score = 4120;
+    const uint8_t demo[4][5] = {{1, 0, 2, 1, 0}, {3, 2, 0, 4, 1}, {5, 6, 3, 2, 0}, {10, 9, 8, 7, 4}};
+    memcpy(a.merge.cell, demo, sizeof demo);
+    render("merge.raw");
+    a.info.options.light = 1;
+    render("merge-light.raw");
+    a.info.options.light = 0;
+    a.page = desk::Page::Sudoku;
+    a.sudoku.begin(2026);
+    uint8_t answer[81];
+    memcpy(answer, a.sudoku.given, 81);
+    games::Solver().solve(answer, 1);
+    for (int i = 0, n = 0; i < 81 && n < 9; i++)
+        if (!a.sudoku.given[i]) {
+            a.sudoku.selected = int8_t(i);
+            a.sudoku.put(++n == 9 ? answer[i] % 9 + 1 : answer[i]); // the last one is wrong
+        }
+    render("sudoku.raw");
+    a.info.options.light = 1;
+    render("sudoku-light.raw");
 }

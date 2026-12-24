@@ -25,8 +25,8 @@ int main() {
         assert(gap == 29 || gap == 30);
         assert(b.month == (b.leap ? a.month : a.month % 12 + 1));
     }
-    assert(hit(32, 190) == Key::Minus && hit(240, 215) == Key::Plus);
-    assert(hit(342, 219) == Key::Start && hit(280, 280) == Key::Ask && hit(0, 0) == Key::None);
+    assert(hit(32, 190) == Key::Minus && hit(180, 215) == Key::Plus);
+    assert(hit(270, 219) == Key::Start && hit(400, 219) == Key::Apps && hit(280, 280) == Key::Ask && hit(0, 0) == Key::None);
     uint16_t src[fnk::count], dst[fnk::count];
     for (int i = 0; i < fnk::count; i++)
         src[i] = i;

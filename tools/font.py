@@ -20,7 +20,8 @@ for v in vowels + vowels.upper():
     chars.update(unicodedata.normalize("NFC", v + m) for m in marks)
 chars.update("đĐ“”‘’–—…«»°·")
 out = bytearray()
-for size, alphabet in [(18, sorted(chars)), (76, "0123456789:-")]:
+chars.update(c for c in Path("main/stations.h").read_text(encoding="utf-8") if ord(c)>127)
+for size, alphabet in [(18, sorted(chars)), (26, "0123456789"), (76, "0123456789:-"), (130, "0123456789:-")]:
     font = ImageFont.truetype(face,size)
     for c in alphabet:
         w = round(font.getlength(c))

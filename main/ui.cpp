@@ -147,8 +147,9 @@ struct Canvas {
 } // namespace
 void draw(const desk::Screen &a, uint16_t *pixels, const unsigned char *font, size_t length) {
     using namespace desk;
-    bool light = (a.visible() == Page::Options ? a.choices : a.info.options).light;
-    unsigned ink = light ? 0xf4f7fb : 0x101d31, paper = light ? 0x14273e : 0xf3f7fa,
+    const bool saver = a.visible() == Page::Saver;
+    bool light = !saver && (a.visible() == Page::Options ? a.choices : a.info.options).light;
+    unsigned ink = saver ? 0x000000 : light ? 0xf4f7fb : 0x101d31, paper = light ? 0x14273e : 0xf3f7fa,
              tile = light ? 0xdde7f2 : 0x253a54, aqua = light ? 0x086b61 : 0x62e3cc,
              gold = light ? 0x95510b : 0xffcf7a, red = light ? 0xad3930 : 0xff967e;
     Canvas g{pixels, font, length, paper, ink};
@@ -184,6 +185,161 @@ void draw(const desk::Screen &a, uint16_t *pixels, const unsigned char *font, si
                 y += 32;
             }
         button(16, 248, 448, 58, a.ringing ? "Tắt chuông" : "Đã xem", aqua);
+        return;
+    }
+    static const char *days[] = {"Chủ nhật", "Thứ hai", "Thứ ba", "Thứ tư",
+                                 "Thứ năm",  "Thứ sáu", "Thứ bảy"};
+    const bool tuned = a.radio.station >= 0 && a.radio.station < stationCount;
+    if (saver) {
+        const auto &t = a.now;
+        if (a.clockReady) {
+            timeText(t.tm_hour * 60 + t.tm_min);
+            g.label(240, 108, s, paper, ink, 130);
+            snprintf(s, sizeof s, "%s, %02d / %02d / %04d", days[t.tm_wday], t.tm_mday, t.tm_mon + 1,
+                     t.tm_year + 1900);
+            g.label(240, 208, s);
+            auto date = lunar(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
+            snprintf(s, sizeof s, "Âm lịch %02d / %02d%s", date.day, date.month, date.leap ? " nhuận" : "");
+            g.label(240, 240, s, gold);
+        } else
+            g.label(240, 108, "--:--", paper, ink, 130);
+        if (a.seconds) {
+            snprintf(s, sizeof s, "Hẹn giờ còn %02d:%02d", a.seconds / 60, a.seconds % 60);
+            g.label(240, 284, s, aqua);
+        } else if (tuned && a.tuned >= 0) {
+            snprintf(s, sizeof s, "Đang phát %s", stations[a.radio.station].name);
+            g.label(240, 284, s, aqua);
+        }
+        return;
+    }
+    if (a.page == Page::Apps) {
+        button(16, 8, 99, 44, "Về", tile);
+        g.label(266, 30, "Tiện ích");
+        auto card = [&](int i, const char *title, const char *note, bool active) {
+            int x = 16 + i % 2 * 230, y = 64 + i / 2 * 124;
+            unsigned fill = active ? aqua : tile;
+            g.box(x, y, 218, 116, 14, fill);
+            g.label(x + 109, y + 44, title, active ? ink : paper, fill);
+            g.label(x + 109, y + 76, note, active ? ink : gold, fill);
+        };
+        card(0, "Radio Việt Nam", a.tuned >= 0 ? stations[a.tuned].name : "12 kênh", a.tuned >= 0);
+        snprintf(s, sizeof s, "Kỷ lục %lu", (unsigned long)a.extras.best);
+        card(1, "Gộp số", s, false);
+        card(2, "Sudoku", a.sudoku.started && !a.sudoku.solved ? "Chơi tiếp" : "Ván mới", false);
+        int rest = restMinutes[a.extras.rest];
+        snprintf(s, sizeof s, rest ? "Sau %d phút" : "Đang tắt", rest);
+        card(3, "Màn hình nghỉ", s, false);
+        return;
+    }
+    if (a.page == Page::Radio) {
+        button(16, 8, 99, 44, "Về", tile);
+        g.label(230, 30, "Radio Việt Nam");
+        button(345, 8, 119, 44, "Dừng", a.tuned >= 0 ? gold : tile);
+        const char *status = "Chọn kênh để nghe";
+        unsigned color = paper;
+        if (a.radio.state == Tune::NoMemory)
+            status = "Không đủ bộ nhớ để phát", color = red;
+        else if (a.tuned >= 0 && !a.online)
+            status = "Chưa có Wi-Fi", color = red;
+        else if (a.tuned >= 0 && a.radio.state == Tune::Playing) {
+            snprintf(s, sizeof s, "Đang phát %s", stations[a.tuned].name);
+            status = s, color = aqua;
+        } else if (a.tuned >= 0 && a.radio.state == Tune::Retrying)
+            status = "Kênh không phản hồi • Đang thử lại", color = red;
+        else if (a.tuned >= 0)
+            status = "Đang kết nối...", color = gold;
+        g.label(240, 72, status, color);
+        for (int i = 0; i < stationCount; i++)
+            button(16 + i % 3 * 152, 92 + i / 3 * 44, 144, 40, stations[i].name, i == a.tuned ? aqua : tile);
+        button(16, 272, 90, 42, "−", tile);
+        snprintf(s, sizeof s, "Âm lượng %d%%", a.info.options.volume);
+        g.label(240, 293, s);
+        button(374, 272, 90, 42, "+", tile);
+        return;
+    }
+    if (a.page == Page::Rest) {
+        button(16, 8, 99, 44, "Về", tile);
+        g.label(290, 30, "Màn hình nghỉ");
+        g.label(240, 88, "Tự bật khi không chạm (phút)");
+        for (int i = 0; i < 5; i++) {
+            snprintf(s, sizeof s, i ? "%d" : "Tắt", restMinutes[i]);
+            button(16 + i * 91, 116, 84, 52, s, i == a.extras.rest ? aqua : tile);
+        }
+        g.label(240, 200, "Đồng hồ lớn, màn hình tối bớt");
+        button(16, 230, 448, 58, "Bật ngay", aqua);
+        return;
+    }
+    if (a.page == Page::Merge) {
+        const auto &m = a.merge;
+        for (int y = 0; y < games::Merge::rows; y++)
+            for (int x = 0; x < games::Merge::cols; x++) {
+                int v = m.cell[y][x], px = mergeLeft + x * mergeX, py = mergeTop + y * mergeY;
+                // Cool to warm along the app's own accent colours.
+                static constexpr unsigned dark[] = {0x1a2b42, 0x2c4a68, 0x2f6277, 0x2f7d80, 0x3a9a8c,
+                                                    0x62e3cc, 0xa5e89a, 0xffcf7a, 0xffb26b, 0xff967e},
+                                          pale[] = {0xe6edf5, 0xc9dbec, 0xb0d3dd, 0x8fc7c6, 0x4f9f97,
+                                                    0x086b61, 0x3f6f2a, 0x95510b, 0xa0441c, 0xad3930};
+                int step = std::min(v, 9);
+                unsigned fill = (light ? pale : dark)[step];
+                g.box(px, py, mergeX - 6, mergeY - 6, 12, fill);
+                if (v) {
+                    snprintf(s, sizeof s, "%lu", 1ul << v);
+                    unsigned text = light ? (step < 4 ? paper : 0xffffff) : step < 5 ? paper : ink;
+                    g.label(px + (mergeX - 6) / 2, py + (mergeY - 6) / 2, s, text, fill, v < 10 ? 26 : 18);
+                }
+            }
+        button(366, 8, 106, 44, "Về", tile);
+        g.label(419, 78, "Điểm", gold);
+        snprintf(s, sizeof s, "%lu", (unsigned long)m.score);
+        g.label(419, 102, s);
+        g.label(419, 134, "Kỷ lục", gold);
+        snprintf(s, sizeof s, "%lu", (unsigned long)std::max(m.score, a.extras.best));
+        g.label(419, 158, s);
+        if (m.over)
+            g.label(419, 190, "Hết nước", red);
+        button(366, 212, 106, 44, "Hoàn tác", m.canUndo ? tile : ink);
+        button(366, 264, 106, 48, a.sure ? "Bỏ ván?" : "Ván mới", a.sure ? gold : m.over ? aqua : tile);
+        return;
+    }
+    if (a.page == Page::Sudoku) {
+        const auto &q = a.sudoku;
+        const int pick = q.selected, size = sudokuCell;
+        unsigned lines = light ? 0x14273e : 0x9db4cc, near = light ? 0xd3e0ee : 0x1c304b,
+                 same = light ? 0xa9d8d1 : 0x2f6277;
+        g.box(sudokuLeft - 1, sudokuTop - 1, 9 * size + 2, 9 * size + 2, 0, lines);
+        for (int i = 0; i < 81; i++) {
+            int r = i / 9, c = i % 9, x = sudokuLeft + c * size, y = sudokuTop + r * size;
+            // Thick lines between boxes, thin ones between cells.
+            int left = c % 3 ? 1 : 2, top = r % 3 ? 1 : 2;
+            bool peer = pick >= 0 && (pick / 9 == r || pick % 9 == c ||
+                                      (pick / 27 == r / 3 && pick % 9 / 3 == c / 3));
+            unsigned fill = i == pick                                                ? aqua
+                            : pick >= 0 && q.value[i] && q.value[i] == q.value[pick] ? same
+                            : peer                                                   ? near
+                                                                                     : ink;
+            g.box(x + left - 1, y + top - 1, size - left, size - top, 0, fill);
+            if (!q.value[i])
+                continue;
+            s[0] = char('0' + q.value[i]), s[1] = 0;
+            unsigned color = i == pick ? ink : q.conflict(i) ? red : q.given[i] ? paper : (light ? aqua : gold);
+            g.label(x + size / 2, y + size / 2 + 1, s, color, fill, 26);
+        }
+        button(padLeft, 7, 70, 44, "Về", tile);
+        button(padLeft + 76, 7, 72, 44, "Xóa", tile);
+        if (q.solved) {
+            g.label(padLeft + 74, 110, "Hoàn thành!", aqua);
+            g.label(padLeft + 74, 144, "Giỏi lắm", gold);
+        } else
+            for (int i = 0; i < 9; i++) {
+                int x = padLeft + i % 3 * padX, y = padTop + i / 3 * padY;
+                g.box(x, y, padX - 4, padY - 4, 10, tile);
+                s[0] = char('1' + i), s[1] = 0;
+                g.label(x + (padX - 4) / 2, y + (padY - 4) / 2, s, paper, tile, 26);
+            }
+        static const char *levels[] = {"Mức: Dễ", "Mức: Vừa", "Mức: Khó"};
+        button(padLeft, 216, 148, 44, levels[q.level], tile);
+        button(padLeft, 268, 148, 45, a.sure ? "Bỏ ván này?" : "Ván mới",
+               a.sure ? gold : q.solved ? aqua : tile);
         return;
     }
     if (a.page == Page::Menu) {
@@ -411,8 +567,6 @@ void draw(const desk::Screen &a, uint16_t *pixels, const unsigned char *font, si
         return;
     }
     auto t = a.now;
-    static const char *days[] = {"Chủ nhật", "Thứ hai", "Thứ ba", "Thứ tư",
-                                 "Thứ năm",  "Thứ sáu", "Thứ bảy"};
     if (a.clockReady)
         snprintf(s, sizeof s, "%s   %02d / %02d / %04d", days[t.tm_wday], t.tm_mday, t.tm_mon + 1,
                  t.tm_year + 1900);
@@ -459,20 +613,22 @@ void draw(const desk::Screen &a, uint16_t *pixels, const unsigned char *font, si
         g.line(30, 136, name, gold, tile, 18, true);
         g.wrap(30, 166, 420, a.talk.reply, 2, paper, tile);
     } else if (a.seconds || a.pending) {
-        g.box(16, 179, 245, 54, 12, tile);
+        g.box(16, 179, 196, 54, 12, tile);
         if (a.pending)
             snprintf(s, sizeof s, "Chờ đồng bộ");
         else
             snprintf(s, sizeof s, "Còn  %02d:%02d", a.seconds / 60, a.seconds % 60);
-        g.label(138, 206, s, paper, tile);
-        button(275, 179, 189, 54, "Hủy hẹn", gold);
+        g.label(114, 206, s, paper, tile);
+        button(220, 179, 116, 54, "Hủy hẹn", gold);
     } else {
-        button(16, 179, 60, 54, "−", tile);
-        button(201, 179, 60, 54, "+", tile);
+        button(16, 179, 52, 54, "−", tile);
+        button(164, 179, 48, 54, "+", tile);
         snprintf(s, sizeof s, "%d phút", a.minutes);
-        g.label(138, 206, s);
-        button(275, 179, 189, 54, "Hẹn giờ", tile);
+        g.label(116, 206, s);
+        button(220, 179, 116, 54, "Hẹn giờ", tile);
     }
+    if (!a.chatting())
+        button(345, 179, 119, 54, "Tiện ích", a.tuned >= 0 ? gold : aqua);
     static const char *state[] = {"Giữ để hỏi AI", "Đang nghe • Thả để gửi",    "Đang xử lý...",
                                   "Đang trả lời",  "Lỗi kết nối hoặc âm thanh", "Giữ lâu hơn để hỏi",
                                   "Chưa có Wi-Fi", "Cài API qua USB",           "Kiểm tra mic và loa"};

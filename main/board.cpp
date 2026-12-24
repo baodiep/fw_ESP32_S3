@@ -23,6 +23,8 @@ static i2c_master_dev_handle_t tddi;
 static esp_codec_dev_handle_t codec;
 static uint16_t *frame, *previous, *stage;
 static uint8_t contacts;
+static bool touching;
+static int fingerX, fingerY;
 extern const unsigned char font[] asm("_binary_deskfont_bin_start");
 extern const unsigned char endFont[] asm("_binary_deskfont_bin_end");
 struct Setting {
@@ -70,12 +72,17 @@ desk::Key touch(desk::Page page) {
     // mean the same contact is still down, not a release.
     if (!readTouch(0x10, &info, 1)) {
         if (esp_timer_get_time() - last > 150000)
-            key = desk::Key::None;
+            key = desk::Key::None, touching = false;
     } else if ((info & 8) && readTouch(0x14, points, contacts * 7)) {
-        key = fnk::decode(points, contacts, page);
+        touching = fnk::locate(points, contacts, fingerX, fingerY);
+        key = touching ? desk::hit(fingerX, fingerY, page) : desk::Key::None;
         last = esp_timer_get_time();
     }
     return key;
+}
+bool finger(int &x, int &y) {
+    x = fingerX, y = fingerY;
+    return touching;
 }
 static void transfer(uint8_t reg, const void *block, int bytes, bool quad = false) {
     spi_transaction_t t{};

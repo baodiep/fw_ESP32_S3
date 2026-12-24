@@ -1,16 +1,29 @@
 # fw_ESP32_S3 · Freenove FNK0104N
 
-Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch**. Phiên bản 0.5.0 dùng ESP-IDF 5.5.2 và C++.
+Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch**. Phiên bản 0.6.0 dùng ESP-IDF 5.5.2 và C++.
 
 > Đã biên dịch cho ESP32-S3 và kiểm tra tệp nạp. Chưa nạp trên bo vật lý hoặc gọi dịch vụ AI thật. Chỉ sử dụng sau khi xác nhận đúng mã FNK0104N, ST77922 và Flash 16 MB.
 
 ![Giao diện mô phỏng 480×320 khi đã cấu hình API](docs/screen.png)
 
-## Có gì mới trong v0.5.0?
+## Có gì mới trong v0.6.0?
+
+Màn hình chính có thêm nút **Tiện ích**. Máy đang chạy v0.5.0 lên bản này bằng **Cài đặt → Cập nhật**, không cần cáp.
+
+- **Radio Việt Nam:** VOV1–VOV5, VOV Giao thông (Hà Nội, TP.HCM, Mê Kông), Hà Nội 90 và 96, Hải Phòng, Đồng Tháp. Chạm kênh để nghe, chạm lại hoặc **Dừng** để tắt; vẫn phát khi sang trang khác. Radio tạm ngưng khi hỏi AI, báo thức reo hoặc cập nhật, rồi tự phát lại. Âm thanh được đổi về 16 kHz mono để dùng chung đường loa với mic. Danh sách kênh ở `main/stations.h`; đài đổi địa chỉ thì sửa ở đó.
+- **Gộp số:** vuốt trên bảng 5×4 để dồn ô, hai ô bằng nhau gộp thành số gấp đôi. Hoàn tác được một nước. Máy lưu điểm kỷ lục.
+- **Sudoku:** ba mức Dễ, Vừa, Khó. Đề được tạo ngay trên máy, luôn có đúng một lời giải. Số trùng hàng, cột hoặc khối hiện màu đỏ. Ván đang chơi giữ đến khi tắt máy.
+- **Màn hình nghỉ:** đồng hồ lớn trên nền đen, giảm độ sáng, tự bật sau 1, 5 (mặc định), 10 hoặc 30 phút không chạm, hoặc tắt hẳn. Chạm để trở lại đúng trang đang xem. Báo thức vẫn hiện và reo như thường.
+
+![Radio](docs/radio.png) ![Màn hình nghỉ](docs/rest.png)
+
+![Gộp số](docs/merge.png) ![Sudoku](docs/sudoku.png)
+
+## Có gì trong v0.5.0?
 
 **Cập nhật firmware qua Wi-Fi.** Vào **Cài đặt → Cập nhật** (góc trên bên phải). Có hai cách, đều giữ nguyên Wi-Fi, báo thức và liên kết Xiaozhi:
 
-- **Tự tải:** máy đọc `update.json` trong release `ota` của repo này, báo **Có bản mới vX** rồi chạm **Cài bản vX**. Cách này cần repo (hoặc release) để công khai; khi repo riêng tư máy sẽ báo *Không đọc được máy chủ cập nhật*.
+- **Tự tải:** máy đọc `update.json` trong release `ota` của repo này, báo **Có bản mới vX** rồi chạm **Cài bản vX**. Release phải công khai để máy đọc được.
 - **Tải tệp từ điện thoại:** màn hình Cập nhật hiện địa chỉ như `http://192.168.1.23`. Mở địa chỉ đó trên điện thoại hoặc máy tính cùng mạng Wi-Fi, chọn tệp `.bin` tải từ GitHub Releases (bản đầy đủ `FNK0104N-ST77922-…bin` hoặc `fw_ESP32_S3.bin`) rồi chạm **Tải lên mạch**. Máy chỉ nghe khi đang mở trang Cập nhật.
 
 Máy ghi bản mới vào vùng còn lại, kiểm tra mã băm, rồi khởi động lại. Nếu bản mới không chạy được 20 giây sau khi khởi động, bootloader tự quay về bản cũ. Tệp không phải firmware của máy này bị từ chối.
@@ -51,7 +64,7 @@ Màn hình chính nói rõ lý do chưa có giờ: chưa cài Wi-Fi, đang kết
 
 Trong **Cài đặt**, có thể đặt ba báo thức theo từng ngày trong tuần, chỉnh độ sáng, âm lượng và giao diện sáng/tối. Lịch sử hỏi đáp tùy chọn mặc định tắt. Chưa hỗ trợ kích hoạt bằng từ khóa.
 
-## Nâng cấp qua cáp từ v0.1.0–v0.4.0 hoặc cài lại v0.5.0
+## Nâng cấp qua cáp từ v0.1.0–v0.4.0 hoặc cài lại v0.6.0
 
 Tải và giải nén kho mới. Dùng Python và esptool 5.x như phần dưới, thay COM5 theo máy. Lệnh này chỉ cho phép nâng cấp khi bản sao Flash cho thấy đúng ứng dụng (ở bất kỳ vùng nào) và vùng NVS ở cùng vị trí trong bảng phân vùng mới. Công cụ sao lưu rồi ghi mọi thứ trừ NVS, bao gồm Wi-Fi và API. Sau khi nạp, máy chạy từ vùng ota_0. Không thể khôi phục hẹn đếm ngược vốn chỉ có trong RAM ở v0.1.0.
 
@@ -85,7 +98,7 @@ Thiết bị lưu thông tin vào NVS rồi tự khởi động lại. NVS bản
 
 ## Tệp nạp và khôi phục
 
-- [FNK0104N-ST77922-v0.5.0.bin](dist/FNK0104N-ST77922-v0.5.0.bin) là ảnh gộp gồm bootloader, bảng phân vùng và ứng dụng, dùng địa chỉ **0x0**. [Đối chiếu SHA-256](dist/SHA256SUMS).
+- [FNK0104N-ST77922-v0.6.0.bin](dist/FNK0104N-ST77922-v0.6.0.bin) là ảnh gộp gồm bootloader, bảng phân vùng và ứng dụng, dùng địa chỉ **0x0**. [Đối chiếu SHA-256](dist/SHA256SUMS).
 - Nếu muốn khôi phục, dùng đúng tệp sao lưu của chính bo đó, thay tên tệp và COM thực tế. Lệnh sau ghi lại toàn bộ Flash.
 
 ```powershell
@@ -99,6 +112,8 @@ Trong ESP-IDF 5.5.2 đã kích hoạt, chạy `idf.py build`. ESP-IDF sẽ tải
 ```bash
 g++ -std=c++17 -I main tests/desk.cpp -o /tmp/test-desk && /tmp/test-desk
 g++ -std=c++17 -I main tests/schedule.cpp -o /tmp/test-schedule && /tmp/test-schedule
+g++ -std=c++17 -I main tests/games.cpp -o /tmp/test-games && /tmp/test-games
+g++ -std=c++17 -I main tests/stream.cpp -o /tmp/test-stream && /tmp/test-stream
 g++ -std=c++17 -I main tests/screen.cpp main/ui.cpp -o /tmp/screen && /tmp/screen
 ffmpeg -v error -y -f rawvideo -pix_fmt rgb565be -s 480x320 -i screen.raw preview.png
 python -m pip install -r gateway/requirements.txt
