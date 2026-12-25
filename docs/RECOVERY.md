@@ -39,7 +39,7 @@ Công cụ gửi thời gian hiện tại qua USB, không sửa cấu hình mạ
 
 ## Lịch sử hỏi đáp tùy chọn
 
-Mặc định tắt. Nếu bật, thiết bị yêu cầu gateway v0.2.0 gửi kèm trích đoạn văn bản và chỉ lưu ba lượt gần nhất trên Flash. Không lưu tệp âm thanh. Gateway v0.1.0 vẫn phát giọng nói nhưng không có trích đoạn để lưu. Việc bật lịch sử không làm mô hình tự nhớ ngữ cảnh.
+Mặc định tắt. Nếu bật, thiết bị yêu cầu gateway v0.2.0 gửi kèm trích đoạn văn bản và chỉ lưu ba lượt gần nhất trên Flash. Không lưu tệp âm thanh. Gateway v0.1.0 vẫn phát giọng nói nhưng không có trích đoạn để lưu. Việc bật lịch sử không làm mô hình tự nhớ ngữ cảnh. API riêng từ v0.7.1 nhớ hội thoại theo cách khác, chỉ trong RAM.
 
 Bộ nhớ NVS chưa mã hóa. Ai có quyền truy cập USB hoặc bản sao Flash có thể đọc dữ liệu. Chỉ bật khi phù hợp. Dùng các lệnh theo nhu cầu, từng lệnh riêng biệt.
 

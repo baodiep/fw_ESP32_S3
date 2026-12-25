@@ -1,3 +1,4 @@
+#include "api.h"
 #include "board.h"
 #include "network.h"
 #include "ota.h"
@@ -20,7 +21,7 @@ namespace {
 constexpr int Rate = 16000, Block = 640, MaxIn = Rate * 2 * 12, MaxOut = Rate * 2 * 45;
 std::atomic<Voice> state{Voice::Idle};
 std::atomic_bool pressed{}, alarmOn{};
-// Set while Xiaozhi still writes the answer; the speaker plays as it grows.
+// Set while the assistant still writes the answer; the speaker plays as it grows.
 std::atomic_bool streaming{}, useXiaozhi{true};
 std::atomic_uint generation{};
 TaskHandle_t recorder;
@@ -54,7 +55,8 @@ void record(void *) {
             if (ok)
                 used += Block;
         }
-        if (ok && used >= Rate * 2 / 4 && id == generation && !alarmOn && useXiaozhi) {
+        const bool cloud = useXiaozhi, own = !cloud && api::ready();
+        if (ok && used >= Rate * 2 / 4 && id == generation && !alarmOn && (cloud || own)) {
             state = Voice::Waiting;
             answerSize = 0;
             streaming = true;
@@ -70,7 +72,10 @@ void record(void *) {
                     state = Voice::Playing;
                 return true;
             };
-            auto result = xz::talk(reinterpret_cast<int16_t *>(question), used / 2, keep, stop);
+            auto pcm = reinterpret_cast<int16_t *>(question);
+            auto result = cloud                                 ? xz::talk(pcm, used / 2, keep, stop)
+                          : api::talk(pcm, used / 2, keep, stop) ? xz::Result::Ok
+                                                                 : xz::Result::Failed;
             memset(question, 0, used);
             streaming = false;
             if (state == Voice::Waiting) {
@@ -158,7 +163,7 @@ void ask() {
         state = Voice::Offline;
     else if (useXiaozhi && xz::status() == Assistant::NeedCode)
         state = Voice::Setup;
-    else if (!useXiaozhi && net::configured() && !net::connected())
+    else if (!useXiaozhi && (api::ready() || net::configured()) && !net::connected())
         state = Voice::Offline;
     else {
         state = Voice::Listening;
@@ -175,6 +180,7 @@ extern "C" void app_main() {
     }
     net::setup();
     xz::start();
+    api::start();
     sound = board::audio();
     if (sound) {
         question = (char *)heap_caps_malloc(MaxIn, MALLOC_CAP_SPIRAM);
@@ -195,7 +201,6 @@ extern "C" void app_main() {
     view.noStorage = !readable;
     useXiaozhi = schedule.data.options.protocol == 0;
     xz::enable(useXiaozhi);
-    view.echo = !useXiaozhi && !net::configured();
     uint16_t *frames[3];
     for (auto &f : frames)
         if (!(f = (uint16_t *)heap_caps_malloc(480 * 320 * 2, MALLOC_CAP_SPIRAM))) {
@@ -211,7 +216,7 @@ extern "C" void app_main() {
     int64_t since = 0, changed = 0, retry = 0;
     time_t previous = -1;
     int brightness = -1;
-    unsigned wifiSeen = ~0u, talkSeen = ~0u, updateSeen = ~0u, radioSeen = ~0u;
+    unsigned wifiSeen = ~0u, talkSeen = ~0u, apiSeen = ~0u, updateSeen = ~0u, radioSeen = ~0u;
     bool bootReady = false, confirmed = false, wanted = false;
     const int64_t started = ms();
     int64_t touched = started;
@@ -266,7 +271,18 @@ extern "C" void app_main() {
             ota::check();
         if (view.action == Action::Install)
             ota::install();
+        if (view.action == Action::Set) {
+            api::set(view.entry.field, view.entry.text);
+            view.entry = Entry{}; // do not keep the key in the UI state
+        }
+        if (view.action == Action::Probe)
+            api::probe();
+        if (view.action == Action::Forget)
+            api::forget();
         view.action = Action::None;
+        // Never both: each has its own page and port 80.
+        api::serve((view.page == Page::Api || (view.page == Page::Keys && view.entry.field >= 0)) &&
+                   !useXiaozhi && net::connected());
         ota::serve(view.page == Page::Update && net::connected());
         if (auto r = ota::revision(); r != updateSeen) {
             updateSeen = r;
@@ -286,17 +302,25 @@ extern "C" void app_main() {
                 view.wifi.top = 0;
             redraw = true;
         }
-        if (auto r = xz::revision(); r != talkSeen) {
+        if (useXiaozhi != (data.options.protocol == 0)) {
+            useXiaozhi = data.options.protocol == 0;
+            xz::enable(useXiaozhi);
+            talkSeen = xz::revision() - 1, apiSeen = api::revision() - 1; // the other conversation
+        }
+        if (auto r = xz::revision(); useXiaozhi && r != talkSeen) {
             talkSeen = r;
             xz::snapshot(view.talk);
             redraw = true;
         }
-        if (useXiaozhi != (data.options.protocol == 0)) {
-            useXiaozhi = data.options.protocol == 0;
-            xz::enable(useXiaozhi);
-            view.echo = !useXiaozhi && !net::configured();
+        if (auto r = api::revision(); r != apiSeen) {
+            apiSeen = r;
+            Talk own;
+            api::snapshot(view.api, own);
+            if (!useXiaozhi)
+                view.talk = own;
             redraw = true;
         }
+        view.echo = !useXiaozhi && !view.api.ready && !net::configured();
         alarmOn = data.ringing != 0;
         auto voice = state.load();
         const bool talking = voice == Voice::Listening || voice == Voice::Waiting || voice == Voice::Playing;

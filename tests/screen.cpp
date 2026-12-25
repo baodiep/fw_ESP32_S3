@@ -110,6 +110,39 @@ int main() {
         render("voice");
     }
     a.voice = Voice::Idle;
+    // The custom API: remembered conversation, a long answer, its settings.
+    a.info.options.protocol = 1;
+    a.api.ready = true;
+    a.talk.turns = 10;
+    both("chat-own");
+    std::string longest;
+    while (longest.size() < 440)
+        longest += "Câu trả lời này khá dài và vẫn phải đọc được. ";
+    snprintf(a.talk.reply, sizeof a.talk.reply, "%s", longest.c_str());
+    render("chat-long");
+    a.page = Page::Api;
+    snprintf(a.api.address, sizeof a.api.address, "http://192.168.100.123");
+    snprintf(a.api.code, sizeof a.api.code, "482915");
+    const char *values[] = {"https://api.openai.com/v1", "••••x7Qa", "gpt-4o-mini", "alloy", "", "", "whisper-1", "tts-1"};
+    for (int i = 0; i < ai::fields; i++)
+        snprintf(a.api.value[i], sizeof a.api.value[i], "%s", values[i]);
+    both("api");
+    snprintf(a.api.note, sizeof a.api.note, "Trò chuyện, nghe được • Đọc: Sai URL hoặc model (404): The model does not exist or you do not have access to it");
+    snprintf(a.api.value[4], sizeof a.api.value[4], "https://mot-nha-cung-cap-khac.example.com/openai/v1");
+    render("api-failed");
+    a.page = Page::Keys;
+    for (int i = 0; i < ai::fields; i++) {
+        a.entry.field = int8_t(i);
+        snprintf(a.entry.text, sizeof a.entry.text, "%s", std::string(ai::room[i], 'W').c_str());
+        for (bool bad : {false, true}) {
+            a.entry.invalid = a.entry.hide = bad;
+            render("api-keys");
+        }
+    }
+    a.entry = Entry{};
+    a.info.options.protocol = 0;
+    a.page = Page::Api;
+    render("api-xiaozhi");
     a.page = Page::Update;
     snprintf(a.update.address, sizeof a.update.address, "http://192.168.100.123");
     snprintf(a.update.latest, sizeof a.update.latest, "0.7.1");
@@ -199,6 +232,12 @@ int main() {
     for (Page p : {Page::Calendar, Page::Wifi, Page::Talk, Page::Timer, Page::Settings, Page::About, Page::Update}) {
         a.page = p;
         render("first-other");
+    }
+    a.info.options.protocol = 1;
+    for (Page p : {Page::Api, Page::Talk}) {
+        a.page = p;
+        a.echo = true;
+        render("first-own");
     }
     a.resting = true;
     render("first-rest");

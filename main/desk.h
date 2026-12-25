@@ -1,4 +1,5 @@
 #pragma once
+#include "ai.h"
 #include "schedule.h"
 #include "games.h"
 #include "stations.h"
@@ -42,18 +43,27 @@ inline Lunar lunar(int y, int m, int d) {
 
 enum class Voice { Idle, Listening, Waiting, Playing, Failed, TooShort, Offline, Setup, NoAudio };
 enum class Page : uint8_t { Home, Talk, Timer, Alarms, Alarm, Calendar, Settings, Display, Wifi, Keys,
-                            Update, Radio, Merge, Sudoku, Rest, About, Sheet, Alert, Saver };
+                            Update, Radio, Merge, Sudoku, Rest, About, Sheet, Alert, Saver,
+                            Api };
 // State of the saved network, and the result of the last attempt from the Wi-Fi page.
 enum class Link : uint8_t { Off, Connecting, Connected };
 enum class Outcome : uint8_t { None, Joining, Joined, WrongPassword, NotFound, Failed };
-enum class Action : uint8_t { None, Scan, Join, Check, Install };
+enum class Action : uint8_t { None, Scan, Join, Check, Install, Set, Probe, Forget };
 // Xiaozhi cloud: activation check, then a WebSocket per question.
 enum class Assistant : uint8_t { Off, Checking, NeedCode, Ready, Failed };
 struct Talk {
     Assistant status{};
     char code[12]{};    // six digits to enter on xiaozhi.me while NeedCode
     char heard[160]{};  // what the server understood
-    char reply[240]{};  // the sentence being spoken
+    char reply[480]{};  // the sentence being spoken, or the whole answer
+    uint8_t turns{};    // exchanges remembered, with the custom API
+};
+// Settings of the custom API. Keys show only their last characters.
+struct ApiView {
+    char value[ai::fields][192]{};
+    char address[40]{}, code[8]{}; // the page for a phone, while it is open
+    char note[200]{};              // result of the last try
+    bool ready{}, busy{}, good{};
 };
 // Firmware update: check the release feed and install, or receive a file
 // uploaded from a phone on the same Wi-Fi.
@@ -101,7 +111,8 @@ struct WifiView {
 // Text typed on the on-screen keyboard. The password is shown in clear text
 // unless the user hides it.
 struct Entry {
-    char text[64]{}, ssid[33]{};
+    char text[256]{}, ssid[33]{};
+    int8_t field = -1; // an ai::Field, or -1 for a Wi-Fi network
     uint8_t layer{};
     bool hide{}, naming{}, hidden{}, secure{true}, invalid{};
 };
@@ -135,6 +146,8 @@ enum class Key : uint16_t {
     Theme,
     Turn,
     Protocol,
+    Probe,
+    Forget,
     RestNow,
     Tune,
     Prev,
@@ -169,7 +182,8 @@ enum class Key : uint16_t {
     Cell0 = Char0 + 30,    // Sudoku cells, row by row
     Station0 = Cell0 + 81, // stations.h
     Digit1 = Station0 + stationCount,
-    Rest0 = Digit1 + 9 // restMinutes
+    Rest0 = Digit1 + 9,  // restMinutes
+    Field0 = Rest0 + 5   // ai::Field
 };
 constexpr int presetMinutes[5] = {1, 5, 15, 30, 60};
 constexpr Key plus(Key base, int n) {
@@ -209,6 +223,7 @@ struct Screen {
     Entry entry{};
     Action action{};
     Talk talk{};
+    ApiView api{};
     UpdateView update{};
     RadioView radio{};
     int tuned = -1, favourite = 0; // the station wanted (-1 for none) and the last one
@@ -257,7 +272,8 @@ inline void keepBest(Screen &v) {
     }
 }
 inline void enter(Screen &v, Page p) {
-    v.from = v.sheet || v.page != Page::Settings ? Page::Home : Page::Settings;
+    v.from = !v.sheet && (v.page == Page::Settings || (v.page == Page::Talk && p == Page::Api)) ? v.page
+                                                                                             : Page::Home;
     v.sheet = false;
     v.page = p;
     if (p == Page::Wifi) {
@@ -290,6 +306,10 @@ inline void navigate(Screen &v, Schedule &s, Key key, int64_t ms, int64_t epoch)
     if (key == Key::Turn) {
         v.extras.turn = uint8_t((v.extras.turn + 1) % 4);
         v.extrasDirty = true;
+        return;
+    }
+    if (key == Key::Forget) {
+        v.action = Action::Forget;
         return;
     }
     if (key == Key::RestNow) {
@@ -457,9 +477,23 @@ inline void navigate(Screen &v, Schedule &s, Key key, int64_t ms, int64_t epoch)
         }
         break;
     }
+    case Page::Api:
+        if (key == Key::Probe)
+            v.action = Action::Probe;
+        if (int i = within(key, Key::Field0, ai::fields); i >= 0) {
+            v.entry = Entry{};
+            v.entry.field = int8_t(i);
+            // A saved key is not shown again; it is replaced as a whole.
+            if (!ai::secret(i))
+                strncpy(v.entry.text, v.api.value[i], sizeof v.entry.text - 1);
+            if (ai::isUrl(i) && !v.entry.text[0])
+                strcpy(v.entry.text, "https://");
+            v.page = Page::Keys;
+        }
+        break;
     case Page::Keys: {
         auto &e = v.entry;
-        size_t n = strlen(e.text), cap = e.naming ? 32 : 63;
+        size_t n = strlen(e.text), cap = e.field >= 0 ? ai::room[e.field] : e.naming ? 32 : 63;
         e.invalid = false;
         int i = within(key, Key::Char0, 30);
         char c = key == Key::Space ? ' ' : i >= 0 ? keyChar(e.layer, i) : 0;
@@ -474,10 +508,16 @@ inline void navigate(Screen &v, Schedule &s, Key key, int64_t ms, int64_t epoch)
         if (key == Key::Reveal)
             e.hide = !e.hide;
         if (key == Key::Back) {
+            v.page = e.field >= 0 ? Page::Api : Page::Wifi;
             e = Entry{};
-            v.page = Page::Wifi;
-        }
-        if (key == Key::Connect) {
+        } else if (key == Key::Connect && e.field >= 0) {
+            ai::Config check;
+            e.invalid = !ai::assign(check, e.field, e.text);
+            if (!e.invalid) {
+                v.action = Action::Set; // main.cpp clears the entry
+                v.page = Page::Api;
+            }
+        } else if (key == Key::Connect) {
             if (e.naming) {
                 // A hidden network: the name comes first, then the password.
                 if (n) {

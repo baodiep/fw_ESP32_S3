@@ -11,8 +11,8 @@ permissions:
   contents: write
 
 env:
-  IMAGE: FNK0104N-ST77922-v0.7.0.bin
-  PRERELEASE: v0.7.0-rc1
+  IMAGE: FNK0104N-ST77922-v0.7.1.bin
+  PRERELEASE: v0.7.1-rc1
 
 jobs:
   build:
@@ -23,9 +23,9 @@ jobs:
       - name: Host tests (calendar, timer, games, radio, touch, transitions)
         run: |
           for t in schedule games stream; do g++ -std=c++17 -O1 -Wall -I main tests/$t.cpp -o /tmp/test-$t & done
-          for t in desk shell; do g++ -std=c++17 -O1 -Wall -I main tests/$t.cpp main/ui.cpp -o /tmp/test-$t & done
+          for t in desk ai shell; do g++ -std=c++17 -O1 -Wall -I main tests/$t.cpp main/ui.cpp -o /tmp/test-$t & done
           wait
-          for t in schedule games stream desk shell; do /tmp/test-$t; done
+          for t in schedule games stream desk ai shell; do /tmp/test-$t; done
 
       - name: Render screen previews
         run: |
@@ -79,7 +79,7 @@ jobs:
         with:
           tag_name: ${{ env.PRERELEASE }}
           target_commitish: ${{ github.sha }}
-          name: v0.7.0 (thử nghiệm) · Giao diện kiểu điện thoại
+          name: v0.7.1 (thử nghiệm) · API AI riêng, nhớ hội thoại
           prerelease: true
           overwrite_files: true
           body: |
@@ -93,7 +93,7 @@ jobs:
             previews/home.png
             previews/apps.png
             previews/centre.png
-            previews/home-tall.png
+            previews/api.png
 
       - name: Publish the OTA feed
         if: github.event_name == 'push' && github.ref == 'refs/heads/ota'

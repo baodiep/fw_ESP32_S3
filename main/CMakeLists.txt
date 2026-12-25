@@ -1,4 +1,4 @@
-idf_component_register(SRCS "main.cpp" "board.cpp" "ui.cpp" "network.cpp" "storage.cpp" "history.cpp" "xiaozhi.cpp" "ota.cpp" "radio.cpp"
+idf_component_register(SRCS "main.cpp" "board.cpp" "ui.cpp" "network.cpp" "storage.cpp" "history.cpp" "xiaozhi.cpp" "api.cpp" "ota.cpp" "radio.cpp"
     INCLUDE_DIRS "." EMBED_FILES "deskfont.bin"
     REQUIRES esp_wifi esp_event esp_netif nvs_flash esp_http_client esp_timer
              esp_driver_usb_serial_jtag esp_driver_gpio esp_driver_ledc esp_driver_spi esp_driver_i2s esp_driver_i2c mbedtls json esp_app_format esp_ringbuf

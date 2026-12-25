@@ -1,0 +1,296 @@
+#pragma once
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+// Parts of the OpenAI-style assistant that do not touch hardware, so they run
+// in the host tests: settings, addresses, the remembered conversation, request
+// bodies and the WAV reader.
+namespace ai {
+enum Field { Url, Key, Chat, Voice, VoiceUrl, VoiceKey, Stt, Tts, fields };
+// Saved as is, so only append. An empty voice address means the chat address
+// and key also serve speech.
+struct Config {
+    char url[192]{}, key[256]{}, chat[64]{"gpt-4o-mini"}, voice[32]{"alloy"};
+    char voiceUrl[192]{}, voiceKey[256]{}, stt[64]{"whisper-1"}, tts[64]{"tts-1"};
+    char *text(int i) {
+        char *all[] = {url, key, chat, voice, voiceUrl, voiceKey, stt, tts};
+        return all[i];
+    }
+    const char *text(int i) const { return const_cast<Config *>(this)->text(i); }
+};
+constexpr int room[fields] = {191, 255, 63, 31, 191, 255, 63, 63}; // characters
+constexpr bool secret(int i) {
+    return i == Key || i == VoiceKey;
+}
+constexpr bool isUrl(int i) {
+    return i == Url || i == VoiceUrl;
+}
+
+// 10.x, 172.16-31.x, 192.168.x and 127.x, written as four numbers.
+inline bool local(const std::string &host) {
+    unsigned p[4];
+    char rest;
+    if (host.find_first_not_of("0123456789.") != std::string::npos ||
+        sscanf(host.c_str(), "%3u.%3u.%3u.%3u%c", &p[0], &p[1], &p[2], &p[3], &rest) != 4 || p[0] > 255 ||
+        p[1] > 255 || p[2] > 255 || p[3] > 255)
+        return false;
+    return p[0] == 10 || p[0] == 127 || (p[0] == 172 && p[1] >= 16 && p[1] < 32) || (p[0] == 192 && p[1] == 168);
+}
+// The base address as typed, tidied: "api.openai.com" and
+// "https://api.openai.com/v1/chat/completions" both become
+// "https://api.openai.com/v1". Empty when it cannot be used. The key would be
+// readable on the way over plain HTTP, so that is only for the local network.
+inline std::string address(std::string t) {
+    while (!t.empty() && t.back() == ' ')
+        t.pop_back();
+    t.erase(0, std::min(t.find_first_not_of(' '), t.size()));
+    for (unsigned char ch : t)
+        if (ch <= 32 || ch > 126 || strchr("@#?\"\\<>", ch))
+            return {};
+    if (t.find("://") == std::string::npos)
+        t = "https://" + t;
+    const bool tls = !t.compare(0, 8, "https://");
+    if (!tls && t.compare(0, 7, "http://"))
+        return {};
+    const size_t from = tls ? 8 : 7;
+    auto trim = [&] {
+        while (t.size() > from && t.back() == '/')
+            t.pop_back();
+    };
+    trim();
+    for (const char *tail : {"/chat/completions", "/audio/transcriptions", "/audio/speech"}) {
+        size_t n = strlen(tail);
+        if (t.size() > from + n && !t.compare(t.size() - n, n, tail))
+            t.resize(t.size() - n);
+    }
+    trim();
+    const size_t slash = t.find('/', from);
+    std::string host = t.substr(from, slash == std::string::npos ? slash : slash - from);
+    host = host.substr(0, host.find(':'));
+    if (host.empty() || (!tls && !local(host)))
+        return {};
+    if (slash == std::string::npos)
+        t += "/v1";
+    return t.size() <= size_t(room[Url]) ? t : std::string{};
+}
+// Stores a typed value. Empty clears it. False leaves the setting unchanged.
+inline bool assign(Config &c, int i, const char *text) {
+    if (i < 0 || i >= fields)
+        return false;
+    std::string t = text;
+    if (isUrl(i)) {
+        if (t.empty() || t == "https://" || t == "http://")
+            t.clear();
+        else if ((t = address(t)).empty())
+            return false;
+    } else {
+        while (!t.empty() && t.back() == ' ')
+            t.pop_back();
+        t.erase(0, std::min(t.find_first_not_of(' '), t.size()));
+        for (unsigned char ch : t)
+            if (ch < 32 || ch > 126 || (secret(i) && ch == 32))
+                return false;
+    }
+    if (t.size() > size_t(room[i]))
+        return false;
+    memset(c.text(i), 0, room[i] + 1);
+    memcpy(c.text(i), t.data(), t.size());
+    return true;
+}
+inline bool ready(const Config &c) {
+    return c.url[0] && c.chat[0];
+}
+
+// Cuts to `most` bytes without splitting a character.
+inline std::string clip(std::string t, size_t most) {
+    if (t.size() > most) {
+        while (most && (t[most] & 0xc0) == 0x80)
+            --most;
+        t.resize(most);
+    }
+    return t;
+}
+// Keeps text the packed font can draw: drops emoji (4-byte UTF-8), the
+// variation selector and zero-width joiner that come with them.
+inline void clean(const char *in, char *out, size_t cap) {
+    size_t n = 0;
+    for (auto p = reinterpret_cast<const unsigned char *>(in); *p && n + 4 < cap;) {
+        int len = *p < 0x80 ? 1 : *p >= 0xf0 ? 4 : *p >= 0xe0 ? 3 : 2;
+        bool skip = len == 4 || (len == 3 && ((p[0] == 0xef && p[1] == 0xb8 && p[2] == 0x8f) ||
+                                              (p[0] == 0xe2 && p[1] == 0x80 && p[2] == 0x8d)));
+        for (int i = 0; i < len && *p; ++i, ++p)
+            if (!skip)
+                out[n++] = char(*p);
+    }
+    out[n] = 0;
+}
+// An answer ready to show and to read aloud: no reasoning block, Markdown
+// marks or line breaks.
+inline std::string plain(std::string t) {
+    for (size_t at; (at = t.find("<think>")) != std::string::npos;) {
+        size_t end = t.find("</think>", at);
+        t.erase(at, end == std::string::npos ? end : end + 8 - at);
+    }
+    std::string out;
+    for (char ch : t) {
+        if (ch == '*' || ch == '#' || ch == '`')
+            continue;
+        if ((unsigned char)ch <= 32)
+            ch = ' ';
+        if (ch != ' ' || (!out.empty() && out.back() != ' '))
+            out += ch;
+    }
+    while (!out.empty() && out.back() == ' ')
+        out.pop_back();
+    return out;
+}
+inline std::string quote(const std::string &t) {
+    std::string out = "\"";
+    for (unsigned char ch : t) {
+        if (ch == '"' || ch == '\\')
+            out += '\\', out += char(ch);
+        else if (ch < 32) {
+            char hex[8];
+            snprintf(hex, sizeof hex, "\\u%04x", unsigned(ch));
+            out += hex;
+        } else
+            out += char(ch);
+    }
+    return out + "\"";
+}
+
+// What was said so far. The oldest exchanges go first when it gets long, so a
+// request stays small and cheap. Held in RAM only.
+class Memory {
+    struct Turn {
+        std::string asked, answered;
+    };
+    std::vector<Turn> turns;
+
+  public:
+    static constexpr size_t most = 10, bytes = 8000;
+    int size() const { return int(turns.size()); }
+    void clear() { turns.clear(); }
+    void add(const std::string &asked, const std::string &answered) {
+        turns.push_back({clip(asked, 800), clip(answered, 1600)});
+        size_t sum = 0;
+        for (const auto &t : turns)
+            sum += t.asked.size() + t.answered.size();
+        while (turns.size() > most || sum > bytes) {
+            sum -= turns[0].asked.size() + turns[0].answered.size();
+            turns.erase(turns.begin());
+        }
+    }
+    // The body of a chat request: instructions, the earlier exchanges in
+    // order, then the new question.
+    std::string request(const char *model, const std::string &rules, const std::string &question) const {
+        std::string out = "{\"model\":" + quote(model) + ",\"stream\":false,\"messages\":[";
+        auto say = [&](const char *role, const std::string &text) {
+            if (out.back() == '}')
+                out += ',';
+            out += std::string("{\"role\":\"") + role + "\",\"content\":" + quote(text) + "}";
+        };
+        say("system", rules);
+        for (const auto &t : turns) {
+            say("user", t.asked);
+            say("assistant", t.answered);
+        }
+        say("user", question);
+        return out + "]}";
+    }
+};
+
+// Form around a 16 kHz mono recording: `head`, the samples, then `tail`.
+struct Form {
+    static constexpr const char *type = "multipart/form-data; boundary=desk7f3a91c2e5b8";
+    std::string head, tail;
+    Form(const char *model, uint32_t bytes) {
+        const std::string edge = "--desk7f3a91c2e5b8";
+        auto field = [&](const char *name, const char *value) {
+            head += edge + "\r\nContent-Disposition: form-data; name=\"" + name + "\"\r\n\r\n" + value + "\r\n";
+        };
+        field("model", model);
+        field("language", "vi");
+        field("response_format", "json");
+        head += edge + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"question.wav\"\r\n"
+                       "Content-Type: audio/wav\r\n\r\n";
+        auto number = [&](uint32_t v, int n) {
+            for (; n--; v >>= 8)
+                head += char(v & 255);
+        };
+        head += "RIFF";
+        number(36 + bytes, 4);
+        head += "WAVEfmt ";
+        number(16, 4), number(1, 2), number(1, 2), number(16000, 4), number(32000, 4), number(2, 2), number(16, 2);
+        head += "data";
+        number(bytes, 4);
+        tail = "\r\n" + edge + "--\r\n";
+    }
+};
+
+// Reads a WAV as it arrives, in pieces of any size. Streamed files carry a
+// wrong length, so the sound simply runs to the end.
+class Wav {
+    std::string head;
+    uint8_t part[4];
+    int have = 0;
+    uint32_t left = 0;
+    static uint32_t number(const char *p, int n) {
+        uint32_t v = 0;
+        while (n--)
+            v = v << 8 | uint8_t(p[n]);
+        return v;
+    }
+
+  public:
+    int rate = 0, channels = 0;
+    bool bad = false, sound = false;
+    // sink(const int16_t *frame, int frames) gets one frame at a time.
+    template <class Sink> bool feed(const char *p, int n, Sink &&sink) {
+        while (n > 0 && !sound && !bad) {
+            head += *p++, --n;
+            if (head.size() == 12 && (head.compare(0, 4, "RIFF") || head.compare(8, 4, "WAVE")))
+                bad = true;
+            // Chunks after the first 12 bytes: name, length, content.
+            for (size_t at = 12; !bad && at + 8 <= head.size();) {
+                uint32_t size = number(&head[at + 4], 4);
+                if (!head.compare(at, 4, "data")) {
+                    sound = rate > 0;
+                    bad = !sound;
+                    left = size && size < 0x7fffffff ? size : UINT32_MAX;
+                    break;
+                }
+                if (size > 4096) {
+                    bad = true;
+                    break;
+                }
+                if (at + 8 + size > head.size())
+                    break;
+                if (!head.compare(at, 4, "fmt ") && size >= 16) {
+                    const char *f = &head[at + 8];
+                    const uint32_t kind = number(f, 2);
+                    channels = int(number(f + 2, 2)), rate = int(number(f + 4, 4));
+                    bad = (kind != 1 && kind != 0xfffe) || channels < 1 || channels > 2 || rate < 8000 ||
+                          rate > 48000 || number(f + 14, 2) != 16;
+                }
+                at += 8 + size + (size & 1);
+            }
+            bad |= head.size() > 8192;
+        }
+        for (; n > 0 && sound && !bad && left; --n, --left) {
+            part[have++] = uint8_t(*p++);
+            if (have == channels * 2) {
+                int16_t frame[2];
+                memcpy(frame, part, have);
+                have = 0;
+                sink(frame, 1);
+            }
+        }
+        return !bad;
+    }
+};
+} // namespace ai

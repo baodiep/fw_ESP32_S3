@@ -49,23 +49,9 @@ void setStatus(desk::Assistant s) {
     if (current.exchange(s) != s)
         ++rev;
 }
-// Keeps text the packed font can draw: drops emoji (4-byte UTF-8), the
-// variation selector and zero-width joiner that come with them.
-void clean(const char *in, char *out, size_t cap) {
-    size_t n = 0;
-    for (auto p = reinterpret_cast<const unsigned char *>(in); *p && n + 4 < cap;) {
-        int len = *p < 0x80 ? 1 : *p >= 0xf0 ? 4 : *p >= 0xe0 ? 3 : 2;
-        bool skip = len == 4 || (len == 3 && ((p[0] == 0xef && p[1] == 0xb8 && p[2] == 0x8f) ||
-                                              (p[0] == 0xe2 && p[1] == 0x80 && p[2] == 0x8d)));
-        for (int i = 0; i < len && *p; ++i, ++p)
-            if (!skip)
-                out[n++] = char(*p);
-    }
-    out[n] = 0;
-}
 void setText(char *field, size_t cap, const char *text) {
     std::lock_guard<std::mutex> lock(guard);
-    clean(text, field, cap);
+    ai::clean(text, field, cap);
     ++rev;
 }
 

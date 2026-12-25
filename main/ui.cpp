@@ -533,7 +533,7 @@ struct Ui {
         handle(true);
     }
     void talk() {
-        frame("Trợ lý AI", Key::Protocol, a.xiaozhi() ? "Xiaozhi" : "Custom");
+        frame("Trợ lý AI", launch(Page::Api), a.xiaozhi() ? "Xiaozhi" : "Custom");
         const int by = H - 88, top = 76, room = W - 56;
         box(12, top, W - 24, by - top - 12, 16, c.card);
         const bool code = a.xiaozhi() && a.talk.status == Assistant::NeedCode && a.talk.code[0];
@@ -541,11 +541,19 @@ struct Ui {
             label(W / 2, top + 26, "Mã kích hoạt", c.text);
             label(W / 2, top + 60, a.talk.code, c.gold, 26);
             para(28, top + 96, room, "Vào xiaozhi.me, chọn Thêm thiết bị rồi nhập mã này.", 3, c.dim, 13);
-        } else if (a.xiaozhi() && (a.talk.heard[0] || a.talk.reply[0])) {
-            int n = para(28, top + 22, room, a.talk.heard[0] ? a.talk.heard : "...", 2, c.gold, 18, false);
-            para(28, top + 28 + n * 26, room, a.talk.reply, (by - top - 40) / 26 - n, c.text, 18, false);
+        } else if (a.talk.heard[0] || a.talk.reply[0]) {
+            const char *heard = a.talk.heard[0] ? a.talk.heard : "...";
+            const int lines = (by - top - 40) / 26;
+            // A long answer is set smaller, under one line of the question.
+            if (width(a.talk.reply, 18) > (lines - 1) * room * 9 / 10) {
+                para(28, top + 18, room, heard, 1, c.gold, 13, false);
+                para(28, top + 42, room, a.talk.reply, (by - top - 50) / 21, c.text, 13, false);
+            } else {
+                int n = para(28, top + 22, room, heard, 2, c.gold, 18, false);
+                para(28, top + 28 + n * 26, room, a.talk.reply, lines - n, c.text, 18, false);
+            }
         } else {
-            const char *hint = a.echo      ? "Chưa cài API riêng. Giữ nút để thử mic và loa."
+            const char *hint = a.echo      ? "Chưa có API. Chạm Custom ở trên để điền URL và key, hoặc giữ nút để thử mic và loa."
                                : !a.online ? "Cần Wi-Fi để trò chuyện."
                                            : "Giữ nút bên dưới, nói câu hỏi rồi thả tay. Giữ nút BOOT trên mạch cũng được.";
             glyph(W / 2, top + 32, IconTalk, c.accent, 34);
@@ -553,7 +561,7 @@ struct Ui {
         }
         static const char *state[] = {"Giữ để hỏi AI", "Đang nghe • Thả để gửi", "Đang xử lý...",
                                       "Đang trả lời", "Lỗi kết nối hoặc âm thanh", "Giữ lâu hơn để hỏi",
-                                      "Chưa có Wi-Fi", "Cài API qua USB", "Kiểm tra mic và loa"};
+                                      "Chưa có Wi-Fi", "Cần cài API", "Kiểm tra mic và loa"};
         const char *word = state[int(a.voice)];
         if (a.xiaozhi() && a.voice == Voice::Setup)
             word = "Cần kích hoạt Xiaozhi";
@@ -563,7 +571,14 @@ struct Ui {
             word = "Thả để nghe lại";
         if (a.echo && a.voice == Voice::Playing)
             word = "Đang phát lại";
-        button(12, by, W - 24, 68, Key::Ask, word, a.voice == Voice::Listening ? c.gold : c.accent);
+        const int fresh = !a.xiaozhi() && a.talk.turns ? 116 : 0;
+        if (fresh) {
+            button(W - 12 - fresh + 8, by, fresh - 8, 68, Key::Forget, "", c.card);
+            label(W - 8 - fresh / 2, by + 24, "Chat mới", c.text, 13);
+            snprintf(s, sizeof s, "Nhớ %d lượt", a.talk.turns);
+            label(W - 8 - fresh / 2, by + 46, s, c.dim, 13);
+        }
+        button(12, by, W - 24 - fresh, 68, Key::Ask, word, a.voice == Voice::Listening ? c.gold : c.accent);
     }
     void timer() {
         frame("Hẹn giờ");
@@ -711,13 +726,57 @@ struct Ui {
         item(1, launch(Page::Display), IconSun, "Sáng và âm lượng", "");
         item(2, Key::Theme, IconTheme, "Giao diện", light ? "Sáng" : "Tối");
         item(3, Key::Turn, IconTurn, "Xoay màn hình", tall ? "Dọc" : "Ngang");
-        item(4, Key::Protocol, IconTalk, "Trợ lý AI", a.xiaozhi() ? "Xiaozhi" : "Custom");
+        item(4, launch(Page::Api), IconTalk, "Trợ lý AI", a.xiaozhi() ? "Xiaozhi" : "Custom");
         item(5, launch(Page::Rest), IconMoon, "Màn hình nghỉ", rest);
         item(6, launch(Page::Update), IconUpdate, "Cập nhật",
              a.update.state == Upgrade::Available ? "Có bản mới" : a.update.running);
         item(7, launch(Page::About), IconInfo, "Thông tin máy", "");
         if (a.noStorage)
             label(W / 2, H - 20, "Lỗi lưu Flash", c.red, 13);
+    }
+    static constexpr const char *fieldNames[ai::fields] = {"URL API", "Key", "Model", "Tên giọng",
+                                                           "URL giọng", "Key giọng", "Model nghe", "Model đọc"};
+    void api() {
+        const auto &v = a.api;
+        const bool own = !a.xiaozhi();
+        frame("Trợ lý AI", own ? Key::Probe : Key::None, v.busy ? "Đang thử" : "Thử API", v.ready && !v.busy);
+        for (int i = 0; i < 2; i++) {
+            const int w = (W - 32) / 2, x = 12 + i * (w + 8);
+            if (own != (i == 1))
+                zone(x, 74, w, 38, Key::Protocol); // the other choice
+            box(x, 74, w, 38, 12, own == (i == 1) ? c.accent : lit(Key::Protocol, c.card));
+            label(x + w / 2, 93, i ? "Custom" : "Xiaozhi", own == (i == 1) ? c.on : c.text);
+        }
+        if (!own) {
+            para(24, 146, W - 48, "Trợ lý, giọng nói và model chọn trên xiaozhi.me. Trí nhớ hội thoại do máy chủ "
+                                  "Xiaozhi quản lý.", 5, c.dim);
+            return;
+        }
+        const int cols = tall ? 1 : 2, w = (W - 24 - (cols - 1) * 8) / cols, h = 31, step = tall ? 34 : 35;
+        for (int i = 0; i < ai::fields; i++) {
+            // Landscape: the chat on the left, speech on the right.
+            const int x = 12 + (tall ? 0 : i / 4) * (w + 8), y = 118 + (tall ? i : i % 4) * step;
+            const Key key = plus(Key::Field0, i);
+            zone(x, y, w, h, key);
+            if (!g)
+                continue;
+            box(x, y, w, h, 10, lit(key, c.card));
+            left(x + 10, y + h / 2, fieldNames[i], c.text, 13);
+            const bool shared = (i == ai::VoiceUrl || i == ai::VoiceKey) && !v.value[ai::VoiceUrl][0];
+            const bool needed = !v.value[i][0] && (i == ai::Url || i == ai::Key);
+            char cut[256];
+            const char *value = v.value[i] + (strncmp(v.value[i], "https://", 8) ? 0 : 8);
+            g->fit(v.value[i][0] ? value : shared ? "Dùng chung" : "Chưa có", cut, sizeof cut,
+                   w - 32 - width(fieldNames[i], 13), ai::isUrl(i) && v.value[i][0], 13);
+            right(x + w - 10, y + h / 2, cut, needed ? c.gold : c.dim, 13);
+        }
+        const int y = tall ? 400 : 270;
+        const char *note = v.note[0] ? v.note : v.ready ? "Chạm Thử API để kiểm tra" : "Cần URL và key để bắt đầu";
+        para(12, y, W - 24, note, tall ? 2 : 1, v.note[0] ? (v.good ? c.accent : c.red) : c.dim, 13);
+        if (v.address[0]) {
+            snprintf(s, sizeof s, tall ? "Nhập bằng điện thoại: %s Mã: %s" : "Điện thoại: %s • Mã: %s", v.address, v.code);
+            para(12, tall ? 438 : 293, W - 24, s, tall ? 2 : 1, c.gold, 13);
+        }
     }
     void display() {
         frame("Sáng và âm lượng");
@@ -803,16 +862,21 @@ struct Ui {
         size_t n = strlen(e.text);
         if (g) {
             box(fx, fy, fw, fh, 12, c.key);
-            char shown[64 * 3 + 1] = {}, name[256];
+            char shown[sizeof e.text * 3] = {}, name[256];
             if (e.hide && !e.naming)
                 for (size_t i = 0; i < n; i++)
-                    strcat(shown, "•");
+                    memcpy(shown + i * 3, "•", 4);
             else
                 memcpy(shown, e.text, n + 1);
             g->fit(shown, name, sizeof name, fw - 24, true);
             left(fx + 10, fy + fh / 2, name, c.text);
             box(fx + 11 + width(name, 18), fy + 8, 2, 26, 0, c.accent); // cursor
-            if (e.invalid)
+            if (e.field >= 0 && e.invalid)
+                snprintf(s, sizeof s, "%s", ai::isUrl(e.field) ? "Cần https://, hoặc http:// trong mạng nhà"
+                                                               : "Có ký tự không dùng được");
+            else if (e.field >= 0)
+                snprintf(s, sizeof s, "%s • %d ký tự • Để trống để xóa", fieldNames[e.field], int(n));
+            else if (e.invalid)
                 snprintf(s, sizeof s, "%s", e.naming ? "Nhập tên mạng trước" : "Mật khẩu cần 8–63 ký tự");
             else if (e.naming)
                 snprintf(s, sizeof s, "Tên mạng ẩn • %d ký tự", int(n));
@@ -846,7 +910,7 @@ struct Ui {
         const int y = top + 3 * step + 2, h = step - 6, a0 = tall ? 70 : 90, a2 = tall ? 104 : 141;
         button(6, y, a0, h, Key::Mode, e.layer < 2 ? "123" : "ABC", c.key);
         button(a0 + 12, y, W - a0 - a2 - 24, h, Key::Space, "Dấu cách", c.card);
-        button(W - a2 - 6, y, a2, h, Key::Connect, e.naming ? "Tiếp" : "Kết nối", c.accent);
+        button(W - a2 - 6, y, a2, h, Key::Connect, e.field >= 0 ? "Lưu" : e.naming ? "Tiếp" : "Kết nối", c.accent);
     }
     void update() {
         const auto &u = a.update;
@@ -1145,6 +1209,7 @@ struct Ui {
         case Page::Sudoku: sudoku(); break;
         case Page::Rest: rest(); break;
         case Page::About: about(); break;
+        case Page::Api: api(); break;
         case Page::Sheet: sheet(); break;
         case Page::Alert: alert(); break;
         case Page::Saver: saver(); break;

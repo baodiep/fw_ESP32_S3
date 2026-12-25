@@ -1,0 +1,126 @@
+// The custom assistant without a network: addresses, settings, the remembered
+// conversation, request bodies and the WAV reader.
+#include "ui.h"
+#undef NDEBUG
+#include <cassert>
+#include <cstdio>
+using namespace ai;
+int main() {
+    // Addresses as people type or paste them.
+    const std::string openai = "https://api.openai.com/v1";
+    for (const char *t : {"api.openai.com", "https://api.openai.com", "https://api.openai.com/", " api.openai.com/v1 ",
+                          "https://api.openai.com/v1/", "https://api.openai.com/v1/chat/completions",
+                          "https://api.openai.com/v1/audio/speech/"})
+        assert(address(t) == openai);
+    assert(address("https://openrouter.ai/api/v1") == "https://openrouter.ai/api/v1");
+    assert(address("http://192.168.1.10:20128/v1") == "http://192.168.1.10:20128/v1");
+    assert(address("http://10.0.0.2:8000") == "http://10.0.0.2:8000/v1");
+    // A key is never sent in the clear outside the local network.
+    for (const char *t : {"http://api.openai.com/v1", "http://10.evil.com", "http://172.32.0.1", "http://192.168.1.1.nip.io",
+                          "http://8.8.8.8/v1", "http://192.168.1.10@evil.com", "ftp://192.168.1.2", "https://", "", "a b",
+                          "https://x.com/v1?key=1", "http://192.168.1.999"})
+        assert(address(t).empty());
+    assert(address("https://" + std::string(200, 'a')).empty());
+
+    Config c;
+    assert(!ready(c));
+    assert(assign(c, Url, "api.openai.com") && c.url == openai && ready(c));
+    assert(!assign(c, Url, "http://api.openai.com") && c.url == openai); // unchanged
+    assert(assign(c, Key, " sk-abc ") && !strcmp(c.key, "sk-abc"));
+    assert(!assign(c, Key, "sk\r\nX: 1") && !assign(c, Key, "a b") && !assign(c, Key, std::string(256, 'a').c_str()));
+    assert(assign(c, Key, std::string(255, 'a').c_str()) && strlen(c.key) == 255);
+    assert(assign(c, Key, "b") && !c.key[1] && !c.key[200]); // nothing of the old key stays
+    assert(assign(c, Url, "https://") && !ready(c));
+    assert(!assign(c, fields, "x") && !assign(c, -1, "x"));
+
+    // Earlier exchanges go with the next question, in order.
+    Memory m;
+    assert(m.request("x", "R", "1") == "{\"model\":\"x\",\"stream\":false,\"messages\":[{\"role\":\"system\",\"content\":\"R\"},"
+                                       "{\"role\":\"user\",\"content\":\"1\"}]}");
+    m.add("Tôi tên \"An\"\n", "Chào An");
+    std::string body = m.request("x", "R", "Tôi tên gì?");
+    size_t a = body.find("{\"role\":\"user\",\"content\":\"Tôi tên \\\"An\\\"\\u000a\"}"),
+           b = body.find("{\"role\":\"assistant\",\"content\":\"Chào An\"}"), q = body.find("Tôi tên gì?");
+    assert(a != std::string::npos && a < b && b < q && q != std::string::npos);
+    // The oldest go first, by count and by size.
+    for (int i = 0; i < 30; i++)
+        m.add("câu " + std::to_string(i), "ừ");
+    assert(m.size() == 10);
+    body = m.request("x", "R", "?");
+    assert(body.find("câu 19\"") == std::string::npos && body.find("câu 20\"") < body.find("câu 29\""));
+    std::string big;
+    while (big.size() < 5000)
+        big += "ế";
+    for (int i = 0; i < 9; i++)
+        m.add(big, big);
+    assert(m.size() >= 3 && m.size() <= 4 && m.request("x", "R", "?").size() < 9000);
+    m.clear();
+    assert(!m.size());
+    assert(clip("aế", 2) == "a" && clip("aế", 4) == "aế");
+    assert(plain("<think>hmm\n</think>\n**Xin**  chào\n- `bạn` ") == "Xin chào - bạn");
+    assert(plain("<think>dở dang") == "");
+
+    // The recording inside the form is a WAV our own reader accepts, in
+    // pieces of any size, with other chunks and a streamed length.
+    Form form("whisper-1", 640);
+    size_t riff = form.head.find("RIFF");
+    std::string sound(640, 0);
+    for (size_t i = 0; i < sound.size(); i++)
+        sound[i] = char(i * 7);
+    const std::string file = form.head.substr(riff) + sound;
+    assert(file.size() == 44 + 640 && form.head.substr(riff - 4, 4) == "\r\n\r\n");
+    auto check = [&](const std::string &data, int piece, bool good) {
+        Wav w;
+        std::string out;
+        for (size_t i = 0; i < data.size(); i += piece)
+            w.feed(data.data() + i, int(std::min<size_t>(piece, data.size() - i)),
+                   [&](const int16_t *f, int n) { out.append((const char *)f, n * w.channels * 2); });
+        assert(good == (w.sound && !w.bad));
+        if (good)
+            assert(w.rate == 16000 && w.channels == 1 && out == sound);
+    };
+    std::string extra = file.substr(0, 36) + std::string("LIST\3\0\0\0abc\0", 12) + "data" + "\xff\xff\xff\xff" + sound;
+    for (int piece : {1, 3, 1000}) {
+        check(file, piece, true);
+        check(extra, piece, true);
+        check(file + "LIST trailer", piece, true);
+        check("ID3 this is an mp3 file, not a wav at all", piece, false);
+        check("{\"error\":{\"message\":\"no\"}}", piece, false);
+        std::string eight = file;
+        eight[34] = 8; // bits per sample
+        check(eight, piece, false);
+    }
+
+    // On the screen: open the settings, type an address, then a key.
+    using namespace desk;
+    Screen v;
+    Schedule s;
+    auto press = [&](desk::Key k) { navigate(v, s, k, 0, 0); };
+    press(launch(Page::Talk));
+    press(launch(Page::Api));
+    assert(v.page == Page::Api && v.from == Page::Talk);
+    press(desk::Key::Protocol);
+    assert(!v.xiaozhi() || s.data.options.protocol == 1);
+    press(plus(desk::Key::Field0, ai::Url));
+    assert(v.page == Page::Keys && !strcmp(v.entry.text, "https://"));
+    strcpy(v.entry.text, "http://evil.com");
+    press(desk::Key::Connect);
+    assert(v.entry.invalid && v.page == Page::Keys && v.action == Action::None);
+    strcpy(v.entry.text, "https://api.openai.com");
+    press(desk::Key::Connect);
+    assert(v.page == Page::Api && v.action == Action::Set && v.entry.field == ai::Url);
+    v.action = Action::None;
+    strcpy(v.api.value[ai::Key], "••••1234");
+    press(plus(desk::Key::Field0, ai::Key));
+    assert(!v.entry.text[0] && !v.entry.hide); // the mask is not edited as if it were the key
+    for (int i = 0; i < 300; i++)
+        press(desk::Key::Char0);
+    assert(strlen(v.entry.text) == 255);
+    press(desk::Key::Back);
+    assert(v.page == Page::Api && !v.entry.text[0] && v.action == Action::None);
+    press(desk::Key::Back);
+    assert(v.page == Page::Talk);
+    press(desk::Key::Forget);
+    assert(v.action == Action::Forget);
+    puts("Addresses, conversation memory, request bodies, WAV and API settings passed");
+}

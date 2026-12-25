@@ -135,6 +135,7 @@ class Shell {
         switch (p) {
         case Page::Home: return 0;
         case Page::Alarm: case Page::Display: case Page::Rest: case Page::Update: case Page::About: case Page::Wifi:
+        case Page::Api:
             return 2;
         case Page::Keys: return 3;
         default: return 1;
@@ -161,7 +162,9 @@ class Shell {
         if (page == Page::Display || (screen.from == Page::Settings && screen.page != Page::Home))
             page = Page::Settings;
         if (page == Page::Keys)
-            page = Page::Wifi;
+            page = screen.entry.field >= 0 ? Page::Api : Page::Wifi;
+        if (page == Page::Api)
+            page = screen.from == Page::Settings ? Page::Settings : Page::Talk;
         Zone z;
         motion.iw = tileSize;
         if (spot(ghost, launch(page), z))

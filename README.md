@@ -1,12 +1,25 @@
 # fw_ESP32_S3 · Freenove FNK0104N
 
-Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch**. Phiên bản 0.7.0 dùng ESP-IDF 5.5.2 và C++.
+Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch**. Phiên bản 0.7.1 dùng ESP-IDF 5.5.2 và C++.
 
 > Đã biên dịch cho ESP32-S3 và kiểm tra tệp nạp. Chưa nạp trên bo vật lý hoặc gọi dịch vụ AI thật. Chỉ sử dụng sau khi xác nhận đúng mã FNK0104N, ST77922 và Flash 16 MB.
 
 ![Thao tác trên giao diện mô phỏng](docs/demo.gif)
 
-## Có gì mới trong v0.7.0?
+## Có gì mới trong v0.7.1?
+
+**Trợ lý AI dùng API riêng kiểu OpenAI, có nhớ hội thoại.** Vào **Cài đặt → Trợ lý AI**, chọn **Custom**, điền URL và key rồi chạm **Thử API**.
+
+![Cài đặt API](docs/api.png)
+
+- **Điền bằng điện thoại:** khi trang này mở, màn hình hiện địa chỉ như `http://192.168.1.23` và mã 6 số. Mở địa chỉ đó trên điện thoại cùng Wi-Fi, dán URL và key, nhập mã rồi lưu. Cũng có thể chạm từng dòng để gõ trên màn hình.
+- **URL** là địa chỉ gốc, ví dụ `https://api.openai.com/v1`. Máy tự bỏ phần `/chat/completions` nếu dán cả đường dẫn. `http://` chỉ dùng được với địa chỉ trong mạng nhà như `http://192.168.1.10:20128/v1`.
+- Mỗi câu hỏi gọi ba dịch vụ: `/audio/transcriptions` (nghe), `/chat/completions` (trả lời), `/audio/speech` (đọc, định dạng WAV). Nhà cung cấp chỉ có phần trò chuyện thì điền thêm **URL giọng** và **Key giọng** của nơi khác. Không có phần đọc thì câu trả lời vẫn hiện bằng chữ; không có phần nghe thì không hỏi được. Tên model điền sẵn chỉ là gợi ý, sửa theo nhà cung cấp.
+- **Nhớ hội thoại:** máy gửi kèm tối đa 10 lượt gần nhất (khoảng 8 KB chữ), bỏ lượt cũ trước. Chạm **Chat mới** để quên. Trí nhớ chỉ nằm trong RAM: mất khi tắt nguồn, và xóa khi đổi URL. Không áp dụng cho Xiaozhi (máy chủ Xiaozhi tự quản lý) và Voice Gateway cũ.
+- **Bảo mật:** key lưu trên Flash chưa mã hóa. Trang trên điện thoại dùng HTTP trong mạng nội bộ, chỉ mở khi mạch đang ở trang cài đặt này và không bao giờ trả lại key. Nên tạo key riêng có giới hạn chi tiêu.
+- Đã cài Voice Gateway qua USB thì vẫn dùng được khi chưa điền API riêng.
+
+## Có gì trong v0.7.0?
 
 **Giao diện kiểu điện thoại.** Máy đang chạy v0.5.0 trở lên cập nhật bằng **Cài đặt → Cập nhật**, không cần cáp. Wi-Fi, báo thức và liên kết Xiaozhi giữ nguyên.
 
@@ -60,7 +73,7 @@ Máy ghi bản mới vào vùng còn lại, kiểm tra mã băm, rồi khởi đ
 
 **Trò chuyện với trợ lý Xiaozhi.** Máy dùng server xiaozhi.me (`api.tenclass.net`) theo giao thức WebSocket của Xiaozhi: giọng nói mã hóa Opus 16 kHz, câu trả lời phát ngay khi về, câu bạn hỏi và câu trợ lý đang nói hiện trên màn hình. Giữ nút **Giữ để hỏi AI** hoặc BOOT, nói rồi thả.
 
-- **Chọn giao thức** trong **Cài đặt → Trợ lý AI**: **Xiaozhi** (mặc định) hoặc **Custom (API riêng)**, là Voice Gateway cài qua USB như các bản trước. Chạm để đổi.
+- **Chọn giao thức** trong **Cài đặt → Trợ lý AI**: **Xiaozhi** (mặc định) hoặc **Custom** (API kiểu OpenAI, hoặc Voice Gateway cài qua USB như các bản trước).
 - **Kích hoạt:** máy nhận diện theo địa chỉ MAC. Thiết bị đã thêm trên xiaozhi.me dùng được ngay. Thiết bị mới hiện **Mã kích hoạt** 6 số trên màn hình chính và trong app Trợ lý; vào xiaozhi.me → Thêm thiết bị, nhập mã, máy tự kiểm tra lại mỗi 10 giây.
 - Trợ lý, giọng nói và mô hình chọn trên bảng điều khiển xiaozhi.me. Máy chưa cung cấp công cụ MCP (chỉnh âm lượng, hẹn giờ bằng giọng nói).
 - Font có đủ chữ cái tiếng Việt để hiện câu trả lời; biểu tượng cảm xúc được bỏ qua.
@@ -90,7 +103,7 @@ Màn hình chính nói rõ lý do chưa có giờ: chưa cài Wi-Fi, đang kết
 
 App **Báo thức** có ba báo thức lặp theo ngày trong tuần. Độ sáng, âm lượng và giao diện sáng/tối nằm trong trung tâm điều khiển và **Cài đặt**. Lịch sử hỏi đáp tùy chọn mặc định tắt. Chưa hỗ trợ kích hoạt bằng từ khóa.
 
-## Nâng cấp qua cáp từ v0.1.0–v0.4.0 hoặc cài lại v0.7.0
+## Nâng cấp qua cáp từ v0.1.0–v0.4.0 hoặc cài lại v0.7.1
 
 Tải và giải nén kho mới. Dùng Python và esptool 5.x như phần dưới, thay COM5 theo máy. Lệnh này chỉ cho phép nâng cấp khi bản sao Flash cho thấy đúng ứng dụng (ở bất kỳ vùng nào) và vùng NVS ở cùng vị trí trong bảng phân vùng mới. Công cụ sao lưu rồi ghi mọi thứ trừ NVS, bao gồm Wi-Fi và API. Sau khi nạp, máy chạy từ vùng ota_0. Không thể khôi phục hẹn đếm ngược vốn chỉ có trong RAM ở v0.1.0.
 
@@ -124,7 +137,7 @@ Thiết bị lưu thông tin vào NVS rồi tự khởi động lại. NVS bản
 
 ## Tệp nạp và khôi phục
 
-- [FNK0104N-ST77922-v0.7.0.bin](dist/FNK0104N-ST77922-v0.7.0.bin) là ảnh gộp gồm bootloader, bảng phân vùng và ứng dụng, dùng địa chỉ **0x0**. [Đối chiếu SHA-256](dist/SHA256SUMS).
+- [FNK0104N-ST77922-v0.7.1.bin](dist/FNK0104N-ST77922-v0.7.1.bin) là ảnh gộp gồm bootloader, bảng phân vùng và ứng dụng, dùng địa chỉ **0x0**. [Đối chiếu SHA-256](dist/SHA256SUMS).
 - Nếu muốn khôi phục, dùng đúng tệp sao lưu của chính bo đó, thay tên tệp và COM thực tế. Lệnh sau ghi lại toàn bộ Flash.
 
 ```powershell
@@ -137,7 +150,7 @@ Trong ESP-IDF 5.5.2 đã kích hoạt, chạy `idf.py build`. ESP-IDF sẽ tải
 
 ```bash
 for t in schedule games stream; do g++ -std=c++17 -I main tests/$t.cpp -o /tmp/test-$t && /tmp/test-$t; done
-for t in desk shell screen; do g++ -std=c++17 -O1 -I main tests/$t.cpp main/ui.cpp -o /tmp/test-$t && /tmp/test-$t; done
+for t in desk ai shell screen; do g++ -std=c++17 -O1 -I main tests/$t.cpp main/ui.cpp -o /tmp/test-$t && /tmp/test-$t; done
 ffmpeg -v error -y -f rawvideo -pix_fmt rgb565be -s 480x320 -i home.raw preview.png
 python -m pip install -r gateway/requirements.txt
 python -m unittest discover -s tests -v
