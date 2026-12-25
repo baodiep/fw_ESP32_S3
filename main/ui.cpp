@@ -634,7 +634,7 @@ struct Ui {
         auto wheel = [&](int x, int y, int w, Key less, Key more, const char *unit, int value) {
             button(x, y, 56, 72, less, "−", c.card);
             button(x + w - 56, y, 56, 72, more, "+", c.card);
-            char number[8];
+            char number[12];
             snprintf(number, sizeof number, "%02d", value);
             label(x + w / 2, y + 30, number, c.text, 76);
             label(x + w / 2, y + 80, unit, c.dim, 13);
@@ -677,7 +677,7 @@ struct Ui {
             auto l = lunar(y, m, d);
             unsigned main = today ? c.on : i % 7 == 6 ? c.red : c.text,
                      sub = today ? c.on : l.day == 1 || l.day == 15 ? c.gold : c.dim;
-            char solar[8], moon[16];
+            char solar[12], moon[24];
             snprintf(solar, sizeof solar, "%d", d);
             snprintf(moon, sizeof moon, l.day == 1 ? "%d/%d" : "%d", l.day, l.month);
             if (tall) { // stacked
