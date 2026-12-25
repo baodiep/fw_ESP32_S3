@@ -5,6 +5,6 @@ idf.py build
 mkdir -p dist
 (
     cd build
-    python -m esptool --chip esp32s3 merge_bin -o ../dist/FNK0104N-ST77922-v0.7.1.bin @flash_args
+    python -m esptool --chip esp32s3 merge_bin -o ../dist/FNK0104N-ST77922-v0.7.2.bin @flash_args
 )
 (cd dist && sha256sum *.bin > SHA256SUMS)

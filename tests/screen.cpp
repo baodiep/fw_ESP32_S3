@@ -145,7 +145,7 @@ int main() {
     render("api-xiaozhi");
     a.page = Page::Update;
     snprintf(a.update.address, sizeof a.update.address, "http://192.168.100.123");
-    snprintf(a.update.latest, sizeof a.update.latest, "0.7.1");
+    snprintf(a.update.latest, sizeof a.update.latest, "0.7.2");
     a.update.percent = 42;
     for (int i = 0; i <= int(Upgrade::BadFile); i++) {
         a.update.state = Upgrade(i);

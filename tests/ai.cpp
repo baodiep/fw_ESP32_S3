@@ -1,5 +1,5 @@
 // The custom assistant without a network: addresses, settings, the remembered
-// conversation, request bodies and the WAV reader.
+// conversation, request bodies and the sound readers.
 #include "ui.h"
 #undef NDEBUG
 #include <cassert>
@@ -90,6 +90,38 @@ int main() {
         eight[34] = 8; // bits per sample
         check(eight, piece, false);
     }
+
+    // A Codex account behind 9router refuses a language, the others get it.
+    for (const char *t : {"whisper-1", "groq/whisper-large-v3-turbo", "my/transcribe"})
+        assert(Form(t, 2).head.find("\"language\"\r\n\r\nvi\r\n") != std::string::npos);
+    for (const char *t : {"cx/transcribe", "codex/transcribe"})
+        assert(Form(t, 2).head.find("language") == std::string::npos &&
+               Form(t, 2).head.find(std::string("\r\n\r\n") + t + "\r\n") != std::string::npos);
+    assert(spoken("A & B <c>") == "A  và  B  c ");
+
+    // WAV and MP3 are told apart whatever was asked, in pieces of any size.
+    auto sniff = [](const std::string &data, int piece, Sound::Kind kind, const std::string &expect) {
+        Sound s;
+        std::string wave, mp3;
+        bool on = true;
+        for (size_t i = 0; on && i < data.size(); i += piece)
+            on = s.feed(data.data() + i, int(std::min<size_t>(piece, data.size() - i)),
+                        [&](const char *p, int n) { return wave.append(p, n), true; },
+                        [&](const char *p, int n) { return assert(n > 0), mp3.append(p, n), true; });
+        assert(s.kind == kind && on == (kind != Sound::Other));
+        assert(wave == (kind == Sound::Wave ? expect : "") && mp3 == (kind == Sound::Mp3 ? expect : ""));
+    };
+    const std::string frames = "\xff\xf3\x64\xc4" + std::string(700, 'x'), tag(300, '\xff');
+    for (int piece : {1, 3, 10, 11, 1000}) {
+        sniff(file, piece, Sound::Wave, file);
+        sniff(frames, piece, Sound::Mp3, frames);
+        sniff("\xff\xfb\x90\x64" + frames, piece, Sound::Mp3, "\xff\xfb\x90\x64" + frames);
+        sniff(std::string("ID3\4\0\0\0\0\2\x2c", 10) + tag + frames, piece, Sound::Mp3, frames);
+        sniff(std::string("ID3\4\0\x10\0\0\2\x2c", 10) + tag + "3DI       " + frames, piece, Sound::Mp3, frames);
+        sniff("\xff\xf1\x50\x80 this is AAC", piece, Sound::Other, "");
+        sniff("{\"error\":{\"message\":\"no\"}}", piece, Sound::Other, "");
+    }
+    sniff("RIFF", 1, Sound::Unknown, "");
 
     // On the screen: open the settings, type an address, then a key.
     using namespace desk;

@@ -1,12 +1,30 @@
 # fw_ESP32_S3 · Freenove FNK0104N
 
-Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch**. Phiên bản 0.7.1 dùng ESP-IDF 5.5.2 và C++.
+Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch**. Phiên bản 0.7.2 dùng ESP-IDF 5.5.2 và C++.
 
 > Đã biên dịch cho ESP32-S3 và kiểm tra tệp nạp. Chưa nạp trên bo vật lý hoặc gọi dịch vụ AI thật. Chỉ sử dụng sau khi xác nhận đúng mã FNK0104N, ST77922 và Flash 16 MB.
 
 ![Thao tác trên giao diện mô phỏng](docs/demo.gif)
 
-## Có gì mới trong v0.7.1?
+## Có gì mới trong v0.7.2?
+
+**Trợ lý Custom chạy được với 9router chỉ có tài khoản OpenAI Codex.**
+
+- **Đọc được MP3:** máy tự nhận ra WAV hay MP3 theo dữ liệu trả về, nên dùng được Edge TTS, Google TTS và các dịch vụ chỉ trả MP3.
+- **Nghe qua Codex:** với `cx/transcribe`, máy không gửi kèm ngôn ngữ vì 9router từ chối tham số này.
+
+| Ô | Giá trị cho 9router dùng Codex |
+| --- | --- |
+| URL API | `https://<tên miền 9router>/v1` |
+| Key | key tạo trong Dashboard của 9router |
+| Model trò chuyện | một model `cx/...` có trong 9router, ví dụ `cx/gpt-6-luna` |
+| Model nhận giọng nói | `cx/transcribe` (9router v0.5.109 trở lên, máy chủ cần `ffmpeg`) |
+| Model đọc | `edge-tts/vi-VN-HoaiMyNeural` |
+| Tên giọng, URL giọng, Key giọng | giữ nguyên hoặc để trống |
+
+`cx/transcribe` và Edge TTS là dịch vụ không chính thức, có thể ngừng chạy mà không báo trước.
+
+## Có gì trong v0.7.1?
 
 **Trợ lý AI dùng API riêng kiểu OpenAI, có nhớ hội thoại.** Vào **Cài đặt → Trợ lý AI**, chọn **Custom**, điền URL và key rồi chạm **Thử API**.
 
@@ -14,7 +32,7 @@ Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch
 
 - **Điền bằng điện thoại:** khi trang này mở, màn hình hiện địa chỉ như `http://192.168.1.23` và mã 6 số. Mở địa chỉ đó trên điện thoại cùng Wi-Fi, dán URL và key, nhập mã rồi lưu. Cũng có thể chạm từng dòng để gõ trên màn hình.
 - **URL** là địa chỉ gốc, ví dụ `https://api.openai.com/v1`. Máy tự bỏ phần `/chat/completions` nếu dán cả đường dẫn. `http://` chỉ dùng được với địa chỉ trong mạng nhà như `http://192.168.1.10:20128/v1`.
-- Mỗi câu hỏi gọi ba dịch vụ: `/audio/transcriptions` (nghe), `/chat/completions` (trả lời), `/audio/speech` (đọc, định dạng WAV). Nhà cung cấp chỉ có phần trò chuyện thì điền thêm **URL giọng** và **Key giọng** của nơi khác. Không có phần đọc thì câu trả lời vẫn hiện bằng chữ; không có phần nghe thì không hỏi được. Tên model điền sẵn chỉ là gợi ý, sửa theo nhà cung cấp.
+- Mỗi câu hỏi gọi ba dịch vụ: `/audio/transcriptions` (nghe), `/chat/completions` (trả lời), `/audio/speech` (đọc, WAV hoặc MP3). Nhà cung cấp chỉ có phần trò chuyện thì điền thêm **URL giọng** và **Key giọng** của nơi khác. Không có phần đọc thì câu trả lời vẫn hiện bằng chữ; không có phần nghe thì không hỏi được. Tên model điền sẵn chỉ là gợi ý, sửa theo nhà cung cấp.
 - **Nhớ hội thoại:** máy gửi kèm tối đa 10 lượt gần nhất (khoảng 8 KB chữ), bỏ lượt cũ trước. Chạm **Chat mới** để quên. Trí nhớ chỉ nằm trong RAM: mất khi tắt nguồn, và xóa khi đổi URL. Không áp dụng cho Xiaozhi (máy chủ Xiaozhi tự quản lý) và Voice Gateway cũ.
 - **Bảo mật:** key lưu trên Flash chưa mã hóa. Trang trên điện thoại dùng HTTP trong mạng nội bộ, chỉ mở khi mạch đang ở trang cài đặt này và không bao giờ trả lại key. Nên tạo key riêng có giới hạn chi tiêu.
 - Đã cài Voice Gateway qua USB thì vẫn dùng được khi chưa điền API riêng.
@@ -103,7 +121,7 @@ Màn hình chính nói rõ lý do chưa có giờ: chưa cài Wi-Fi, đang kết
 
 App **Báo thức** có ba báo thức lặp theo ngày trong tuần. Độ sáng, âm lượng và giao diện sáng/tối nằm trong trung tâm điều khiển và **Cài đặt**. Lịch sử hỏi đáp tùy chọn mặc định tắt. Chưa hỗ trợ kích hoạt bằng từ khóa.
 
-## Nâng cấp qua cáp từ v0.1.0–v0.4.0 hoặc cài lại v0.7.1
+## Nâng cấp qua cáp từ v0.1.0–v0.4.0 hoặc cài lại v0.7.2
 
 Tải và giải nén kho mới. Dùng Python và esptool 5.x như phần dưới, thay COM5 theo máy. Lệnh này chỉ cho phép nâng cấp khi bản sao Flash cho thấy đúng ứng dụng (ở bất kỳ vùng nào) và vùng NVS ở cùng vị trí trong bảng phân vùng mới. Công cụ sao lưu rồi ghi mọi thứ trừ NVS, bao gồm Wi-Fi và API. Sau khi nạp, máy chạy từ vùng ota_0. Không thể khôi phục hẹn đếm ngược vốn chỉ có trong RAM ở v0.1.0.
 
@@ -137,7 +155,7 @@ Thiết bị lưu thông tin vào NVS rồi tự khởi động lại. NVS bản
 
 ## Tệp nạp và khôi phục
 
-- [FNK0104N-ST77922-v0.7.1.bin](dist/FNK0104N-ST77922-v0.7.1.bin) là ảnh gộp gồm bootloader, bảng phân vùng và ứng dụng, dùng địa chỉ **0x0**. [Đối chiếu SHA-256](dist/SHA256SUMS).
+- [FNK0104N-ST77922-v0.7.2.bin](dist/FNK0104N-ST77922-v0.7.2.bin) là ảnh gộp gồm bootloader, bảng phân vùng và ứng dụng, dùng địa chỉ **0x0**. [Đối chiếu SHA-256](dist/SHA256SUMS).
 - Nếu muốn khôi phục, dùng đúng tệp sao lưu của chính bo đó, thay tên tệp và COM thực tế. Lệnh sau ghi lại toàn bộ Flash.
 
 ```powershell

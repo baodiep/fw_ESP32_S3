@@ -1,12 +1,9 @@
 #include "radio.h"
-#include "stream.h"
-#include "esp_aac_dec.h"
-#include "esp_audio_simple_dec.h"
+#include "decoder.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
-#include "esp_mp3_dec.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
@@ -127,90 +124,9 @@ class Http {
     void close() { esp_http_client_close(h); }
 };
 
-class Decoder {
-    esp_audio_simple_dec_handle_t h{};
-    bool layer3 = false;
-    std::vector<uint8_t> out;
-    stream::Resampler resampler;
-    int16_t batch[256];
-    int batched = 0, station;
-
-  public:
-    int errors = 0;
-    bool stopped = false;
-
-    explicit Decoder(int station) : out(8192), station(station) {}
-    ~Decoder() {
-        if (h)
-            esp_audio_simple_dec_close(h);
-    }
-    // Does nothing when this kind of decoder is already open.
-    bool open(bool mp3) {
-        if (h && layer3 == mp3)
-            return true;
-        if (h)
-            esp_audio_simple_dec_close(h);
-        h = nullptr;
-        layer3 = mp3;
-        esp_audio_simple_dec_cfg_t c{};
-        esp_aac_dec_cfg_t aac = ESP_AAC_DEC_CONFIG_DEFAULT();
-        c.dec_type = mp3 ? ESP_AUDIO_SIMPLE_DEC_TYPE_MP3 : ESP_AUDIO_SIMPLE_DEC_TYPE_AAC;
-        if (!mp3) {
-            c.dec_cfg = &aac;
-            c.cfg_size = sizeof aac;
-        }
-        return esp_audio_simple_dec_open(&c, &h) == ESP_AUDIO_ERR_OK;
-    }
-    bool feed(const uint8_t *data, int n) {
-        esp_audio_simple_dec_raw_t raw{};
-        raw.buffer = const_cast<uint8_t *>(data);
-        raw.len = n;
-        while (raw.len && !stopped) {
-            esp_audio_simple_dec_out_t frame{};
-            frame.buffer = out.data();
-            frame.len = out.size();
-            raw.consumed = 0;
-            auto err = esp_audio_simple_dec_process(h, &raw, &frame);
-            if (err == ESP_AUDIO_ERR_BUFF_NOT_ENOUGH && frame.needed_size > out.size() &&
-                frame.needed_size <= 65536) {
-                out.resize(frame.needed_size);
-                continue;
-            }
-            if (err != ESP_AUDIO_ERR_OK) {
-                // A damaged frame: find the next one in later data.
-                esp_audio_simple_dec_reset(h);
-                return ++errors < 20;
-            }
-            if (frame.decoded_size) {
-                errors = 0;
-                esp_audio_simple_dec_info_t info{};
-                esp_audio_simple_dec_get_info(h, &info);
-                if (info.bits_per_sample != 16 || !info.channel || !info.sample_rate)
-                    return false;
-                if (resampler.inputRate() != int(info.sample_rate))
-                    ESP_LOGI(TAG, "%u Hz, %u channels", unsigned(info.sample_rate), info.channel);
-                resampler.set(info.sample_rate, info.channel);
-                resampler.feed((int16_t *)out.data(), frame.decoded_size / 2 / info.channel,
-                               [this](int16_t y) {
-                                   batch[batched++] = y;
-                                   if (batched == int(sizeof batch / 2)) {
-                                       batched = 0;
-                                       if (!stopped && !push(station, batch, sizeof batch / 2))
-                                           stopped = true;
-                                   }
-                               });
-            } else if (!raw.consumed)
-                break;
-            raw.len -= std::min(raw.len, raw.consumed);
-            raw.buffer += raw.consumed;
-        }
-        return !stopped;
-    }
-};
-
 void live(int station, const char *url) {
     auto http = std::make_unique<Http>();
-    auto decoder = std::make_unique<Decoder>(station);
+    auto decoder = std::make_unique<Decoder>([station](const int16_t *pcm, int n) { return push(station, pcm, n); });
     std::vector<uint8_t> chunk(Chunk);
     if (!decoder->open(true) || !http->get(url))
         return;
@@ -222,7 +138,7 @@ void live(int station, const char *url) {
 
 void hls(int station, const char *url) {
     auto http = std::make_unique<Http>();
-    auto decoder = std::make_unique<Decoder>(station);
+    auto decoder = std::make_unique<Decoder>([station](const int16_t *pcm, int n) { return push(station, pcm, n); });
     stream::TsAudio ts;
     std::vector<uint8_t> chunk(Chunk);
     std::string list = url;

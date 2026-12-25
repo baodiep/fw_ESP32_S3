@@ -11,8 +11,8 @@ permissions:
   contents: write
 
 env:
-  IMAGE: FNK0104N-ST77922-v0.7.1.bin
-  PRERELEASE: v0.7.1-rc1
+  IMAGE: FNK0104N-ST77922-v0.7.2.bin
+  PRERELEASE: v0.7.2-rc1
 
 jobs:
   build:
@@ -79,7 +79,7 @@ jobs:
         with:
           tag_name: ${{ env.PRERELEASE }}
           target_commitish: ${{ github.sha }}
-          name: v0.7.1 (thử nghiệm) · API AI riêng, nhớ hội thoại
+          name: v0.7.2 (thử nghiệm) · trợ lý phát MP3, dùng được 9router với Codex
           prerelease: true
           overwrite_files: true
           body: |

@@ -8,7 +8,7 @@
 
 // Parts of the OpenAI-style assistant that do not touch hardware, so they run
 // in the host tests: settings, addresses, the remembered conversation, request
-// bodies and the WAV reader.
+// bodies and the sound readers.
 namespace ai {
 enum Field { Url, Key, Chat, Voice, VoiceUrl, VoiceKey, Stt, Tts, fields };
 // Saved as is, so only append. An empty voice address means the chat address
@@ -204,6 +204,21 @@ class Memory {
     }
 };
 
+// 9router's transcription through a Codex account answers 400 to any hint.
+inline bool takesLanguage(const std::string &model) {
+    return model != "cx/transcribe" && model != "codex/transcribe";
+}
+// Some speech services put the text into XML as it is, where these break it.
+inline std::string spoken(const std::string &t) {
+    std::string out;
+    for (char ch : t)
+        if (ch == '&')
+            out += " và ";
+        else
+            out += ch == '<' || ch == '>' ? ' ' : ch;
+    return out;
+}
+
 // Form around a 16 kHz mono recording: `head`, the samples, then `tail`.
 struct Form {
     static constexpr const char *type = "multipart/form-data; boundary=desk7f3a91c2e5b8";
@@ -214,7 +229,8 @@ struct Form {
             head += edge + "\r\nContent-Disposition: form-data; name=\"" + name + "\"\r\n\r\n" + value + "\r\n";
         };
         field("model", model);
-        field("language", "vi");
+        if (takesLanguage(model))
+            field("language", "vi");
         field("response_format", "json");
         head += edge + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"question.wav\"\r\n"
                        "Content-Type: audio/wav\r\n\r\n";
@@ -229,6 +245,45 @@ struct Form {
         head += "data";
         number(bytes, 4);
         tail = "\r\n" + edge + "--\r\n";
+    }
+};
+
+// Tells WAV from MP3 by the first bytes, since services answer with either
+// whatever was asked, and passes the sound on without an ID3 tag.
+class Sound {
+    std::string head;
+    uint32_t skip = 0;
+
+  public:
+    enum Kind { Unknown, Wave, Mp3, Other } kind = Unknown;
+    // Both sinks: bool(const char *, int). False when there is no use in more.
+    template <class W, class M> bool feed(const char *p, int n, W &&wave, M &&mp3) {
+        auto pass = [&](const char *q, int m) {
+            if (kind == Wave)
+                return bool(wave(q, m));
+            const int drop = int(std::min<uint32_t>(skip, uint32_t(m)));
+            skip -= drop;
+            return m == drop || bool(mp3(q + drop, m - drop));
+        };
+        if (kind == Unknown) {
+            const int take = std::min(n, 10 - int(head.size()));
+            head.append(p, take);
+            p += take, n -= take;
+            if (head.size() < 10)
+                return true;
+            auto b = [&](int i) { return uint8_t(head[i]); };
+            if (!head.compare(0, 4, "RIFF"))
+                kind = Wave;
+            else if (!head.compare(0, 3, "ID3")) {
+                kind = Mp3; // seven bits a byte, and maybe a footer
+                skip = 10 + ((b(6) & 127u) << 21 | (b(7) & 127u) << 14 | (b(8) & 127u) << 7 | (b(9) & 127u)) +
+                       (b(5) & 16 ? 10 : 0);
+            } else
+                kind = b(0) == 255 && (b(1) & 0xe0) == 0xe0 && (b(1) & 6) ? Mp3 : Other;
+            if (kind == Other || !pass(head.data(), 10))
+                return false;
+        }
+        return kind != Other && (!n || pass(p, n));
     }
 };
 

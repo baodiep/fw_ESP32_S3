@@ -1,15 +1,17 @@
 #include "api.h"
 #include "network.h"
-#include "stream.h"
+#include "decoder.h"
 #include "cJSON.h"
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
 #include "esp_http_server.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "nvs.h"
 #include <atomic>
@@ -197,32 +199,45 @@ std::string speak(const ai::Config &c, const std::string &text,
     std::unique_ptr<stream::Resampler> convert(new (std::nothrow) stream::Resampler);
     if (!convert)
         return "Không đủ bộ nhớ";
+    ai::Sound sound;
     ai::Wav wav;
+    std::unique_ptr<Decoder> mp3;
     int16_t out[320];
     int n = 0;
     bool more = true;
+    auto fromWav = [&](const char *p, int size) {
+        return wav.feed(p, size, [&](const int16_t *frame, int frames) {
+            if (convert->inputRate() != wav.rate)
+                convert->set(wav.rate, wav.channels);
+            convert->feed(frame, frames, [&](int16_t v) {
+                out[n++] = v;
+                if (n == 320) {
+                    more = more && sink(out, n);
+                    n = 0;
+                }
+            });
+        }) && more;
+    };
+    auto fromMp3 = [&](const char *p, int size) {
+        if (!mp3) {
+            mp3 = std::make_unique<Decoder>(sink);
+            if (!mp3->open(true))
+                return false;
+        }
+        return mp3->feed(reinterpret_cast<const uint8_t *>(p), size);
+    };
+    // WAV is asked for, but some services send MP3 all the same.
     std::string body = "{\"model\":" + ai::quote(c.tts) + ",\"voice\":" + ai::quote(c.voice) +
-                       ",\"input\":" + ai::quote(text) + ",\"response_format\":\"wav\"}";
+                       ",\"input\":" + ai::quote(ai::spoken(text)) + ",\"response_format\":\"wav\"}";
     auto reply = post(speechUrl(c, "/audio/speech"), speechKey(c), "application/json", {{body.data(), body.size()}},
-                      [&](const char *p, int size) {
-                          return wav.feed(p, size, [&](const int16_t *frame, int frames) {
-                              if (convert->inputRate() != wav.rate)
-                                  convert->set(wav.rate, wav.channels);
-                              convert->feed(frame, frames, [&](int16_t v) {
-                                  out[n++] = v;
-                                  if (n == 320) {
-                                      more = more && sink(out, n);
-                                      n = 0;
-                                  }
-                              });
-                          }) && more;
-                      },
-                      stop);
+                      [&](const char *p, int size) { return sound.feed(p, size, fromWav, fromMp3); }, stop);
     if (n && more)
         sink(out, n);
+    if (mp3)
+        mp3->finish();
     if (reply.status != 200)
         return reason(reply);
-    return wav.sound ? "" : "Dịch vụ đọc không trả về WAV";
+    return wav.sound || (mp3 && mp3->sound) ? "" : "Dịch vụ đọc không trả về WAV hoặc MP3";
 }
 
 void probeTask(void *) {
@@ -252,7 +267,7 @@ void probeTask(void *) {
                         false);
         }
     }
-    vTaskDelete(nullptr);
+    vTaskDeleteWithCaps(nullptr);
 }
 
 void newCode() { // with `guard` held
@@ -347,6 +362,7 @@ esp_err_t write(httpd_req_t *r) {
 } // namespace
 
 void start() {
+    esp_mp3_dec_register();
     nvs_handle_t h;
     if (nvs_open("desk", NVS_READONLY, &h) != ESP_OK)
         return;
@@ -386,7 +402,8 @@ void probe() {
         return;
     }
     setNote("Đang thử API...", true, true);
-    if (xTaskCreate(probeTask, "api-probe", 12288, nullptr, 3, nullptr) != pdPASS)
+    // Room for the MP3 decoder; in PSRAM, as this task never writes to flash.
+    if (xTaskCreateWithCaps(probeTask, "api-probe", 24576, nullptr, 3, nullptr, MALLOC_CAP_SPIRAM) != pdPASS)
         setNote("Không đủ bộ nhớ", false);
 }
 void serve(bool on) {
