@@ -1,14 +1,40 @@
 # fw_ESP32_S3 · Freenove FNK0104N
 
-Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch**. Phiên bản 0.6.0 dùng ESP-IDF 5.5.2 và C++.
+Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch**. Phiên bản 0.7.0 dùng ESP-IDF 5.5.2 và C++.
 
 > Đã biên dịch cho ESP32-S3 và kiểm tra tệp nạp. Chưa nạp trên bo vật lý hoặc gọi dịch vụ AI thật. Chỉ sử dụng sau khi xác nhận đúng mã FNK0104N, ST77922 và Flash 16 MB.
 
-![Giao diện mô phỏng 480×320 khi đã cấu hình API](docs/screen.png)
+![Thao tác trên giao diện mô phỏng](docs/demo.gif)
 
-## Có gì mới trong v0.6.0?
+## Có gì mới trong v0.7.0?
 
-Màn hình chính có thêm nút **Tiện ích**. Máy đang chạy v0.5.0 lên bản này bằng **Cài đặt → Cập nhật**, không cần cáp.
+**Giao diện kiểu điện thoại.** Máy đang chạy v0.5.0 trở lên cập nhật bằng **Cài đặt → Cập nhật**, không cần cáp. Wi-Fi, báo thức và liên kết Xiaozhi giữ nguyên.
+
+![Màn hình chính](docs/home.png) ![Các app](docs/apps.png)
+
+![Trung tâm điều khiển](docs/centre.png) ![Lịch](docs/calendar.png)
+
+| Thao tác | Kết quả |
+| --- | --- |
+| Vuốt ngang ở màn hình chính | Chuyển giữa đồng hồ và danh sách app |
+| Chạm biểu tượng | Mở app |
+| Vuốt từ cạnh dưới lên, hoặc chạm nút quay lại | Về màn hình chính |
+| Vuốt từ cạnh trên xuống | Mở trung tâm điều khiển: Wi-Fi, Radio, Xoay, Sáng/Tối, Nghỉ, Cài đặt, thanh độ sáng và âm lượng, thông báo |
+| Vuốt lên trong trung tâm điều khiển | Đóng lại |
+| Giữ nút + hoặc − | Tăng, giảm liên tục |
+| Giữ BOOT ở bất kỳ trang nào | Mở Trợ lý AI và nghe câu hỏi |
+
+- **Xoay màn hình** theo bốn hướng bằng nút **Xoay**. Mọi trang có bố cục riêng cho ngang và dọc. Mạch không có cảm biến nghiêng nên không tự xoay.
+- **App Lịch** mới: xem cả tháng kèm ngày âm, vuốt ngang để đổi tháng.
+- **App Hẹn giờ** có nút chọn nhanh; **Báo thức** bật tắt ngay trong danh sách.
+- Thiết lập có hiệu lực ngay khi chạm, không còn nút Lưu (trừ khi sửa báo thức).
+- **Thông tin máy** hiện RAM trống và tốc độ hiệu ứng đo trên mạch.
+
+Vẽ trang và nhận chạm dùng chung một đoạn mã trong `main/ui.cpp`. Cử chỉ và hiệu ứng ở `main/shell.h` và `main/stage.h`, không phụ thuộc phần cứng nên kiểm thử được trên máy tính.
+
+## Có gì trong v0.6.0?
+
+Radio, hai trò chơi và màn hình nghỉ.
 
 - **Radio Việt Nam:** VOV1–VOV5, VOV Giao thông (Hà Nội, TP.HCM, Mê Kông), Hà Nội 90 và 96, Hải Phòng, Đồng Tháp. Chạm kênh để nghe, chạm lại hoặc **Dừng** để tắt; vẫn phát khi sang trang khác. Radio tạm ngưng khi hỏi AI, báo thức reo hoặc cập nhật, rồi tự phát lại. Âm thanh được đổi về 16 kHz mono để dùng chung đường loa với mic. Danh sách kênh ở `main/stations.h`; đài đổi địa chỉ thì sửa ở đó.
 - **Gộp số:** vuốt trên bảng 5×4 để dồn ô, hai ô bằng nhau gộp thành số gấp đôi. Hoàn tác được một nước. Máy lưu điểm kỷ lục.
@@ -21,7 +47,7 @@ Màn hình chính có thêm nút **Tiện ích**. Máy đang chạy v0.5.0 lên 
 
 ## Có gì trong v0.5.0?
 
-**Cập nhật firmware qua Wi-Fi.** Vào **Cài đặt → Cập nhật** (góc trên bên phải). Có hai cách, đều giữ nguyên Wi-Fi, báo thức và liên kết Xiaozhi:
+**Cập nhật firmware qua Wi-Fi.** Vào **Cài đặt → Cập nhật** (hoặc app **Cập nhật**). Có hai cách, đều giữ nguyên Wi-Fi, báo thức và liên kết Xiaozhi:
 
 - **Tự tải:** máy đọc `update.json` trong release `ota` của repo này, báo **Có bản mới vX** rồi chạm **Cài bản vX**. Release phải công khai để máy đọc được.
 - **Tải tệp từ điện thoại:** màn hình Cập nhật hiện địa chỉ như `http://192.168.1.23`. Mở địa chỉ đó trên điện thoại hoặc máy tính cùng mạng Wi-Fi, chọn tệp `.bin` tải từ GitHub Releases (bản đầy đủ `FNK0104N-ST77922-…bin` hoặc `fw_ESP32_S3.bin`) rồi chạm **Tải lên mạch**. Máy chỉ nghe khi đang mở trang Cập nhật.
@@ -34,8 +60,8 @@ Máy ghi bản mới vào vùng còn lại, kiểm tra mã băm, rồi khởi đ
 
 **Trò chuyện với trợ lý Xiaozhi.** Máy dùng server xiaozhi.me (`api.tenclass.net`) theo giao thức WebSocket của Xiaozhi: giọng nói mã hóa Opus 16 kHz, câu trả lời phát ngay khi về, câu bạn hỏi và câu trợ lý đang nói hiện trên màn hình. Giữ nút **Giữ để hỏi AI** hoặc BOOT, nói rồi thả.
 
-- **Chọn giao thức** trong **Cài đặt → Âm thanh, màn hình, AI → Trợ lý AI**: **Xiaozhi** (mặc định) hoặc **Custom (API riêng)**, là Voice Gateway cài qua USB như các bản trước. Chạm để đổi rồi **Lưu**.
-- **Kích hoạt:** máy nhận diện theo địa chỉ MAC. Thiết bị đã thêm trên xiaozhi.me dùng được ngay. Thiết bị mới hiện **Mã kích hoạt** 6 số trên màn hình chính; vào xiaozhi.me → Thêm thiết bị, nhập mã, máy tự kiểm tra lại mỗi 10 giây.
+- **Chọn giao thức** trong **Cài đặt → Trợ lý AI**: **Xiaozhi** (mặc định) hoặc **Custom (API riêng)**, là Voice Gateway cài qua USB như các bản trước. Chạm để đổi.
+- **Kích hoạt:** máy nhận diện theo địa chỉ MAC. Thiết bị đã thêm trên xiaozhi.me dùng được ngay. Thiết bị mới hiện **Mã kích hoạt** 6 số trên màn hình chính và trong app Trợ lý; vào xiaozhi.me → Thêm thiết bị, nhập mã, máy tự kiểm tra lại mỗi 10 giây.
 - Trợ lý, giọng nói và mô hình chọn trên bảng điều khiển xiaozhi.me. Máy chưa cung cấp công cụ MCP (chỉnh âm lượng, hẹn giờ bằng giọng nói).
 - Font có đủ chữ cái tiếng Việt để hiện câu trả lời; biểu tượng cảm xúc được bỏ qua.
 
@@ -51,20 +77,20 @@ Màn hình chính nói rõ lý do chưa có giờ: chưa cài Wi-Fi, đang kết
 
 [Hướng dẫn khôi phục, cài báo thức và đồng bộ USB](docs/RECOVERY.md)
 
-![Danh sách báo thức và cài đặt](docs/menu.png)
+![Danh sách báo thức](docs/alarms.png)
 
 ## Sử dụng
 
 | Tính năng | Thao tác |
 | --- | --- |
 | Giờ và lịch | Đồng bộ SNTP qua Wi-Fi 2,4 GHz, giờ Việt Nam UTC+7. Hiển thị thứ, ngày dương và ngày âm, kể cả tháng nhuận, từ 2024 đến 2099 |
-| Hẹn giờ | Chạm − hoặc + để đặt 1–120 phút, chạm Hẹn giờ để bắt đầu. Có thể hủy. Khi hết giờ chạm nút trên màn hình hoặc BOOT để tắt chuông, tự tắt sau 60 giây |
+| Hẹn giờ | Mở app Hẹn giờ, chọn nhanh hoặc dùng − và + để đặt 1–120 phút, chạm Bắt đầu. Có thể hủy. Khi hết giờ chạm nút trên màn hình hoặc BOOT để tắt chuông, tự tắt sau 60 giây |
 | Thử mic và loa | Khi chọn Custom mà chưa có URL API, giữ nút trên màn hình hoặc BOOT rồi nói và thả để nghe lại. Xử lý tại chỗ, không cần Wi-Fi |
 | Hỏi AI | Mặc định dùng Xiaozhi, cần Wi-Fi. Với Custom, khi đã cấu hình API, giữ nút Giữ để hỏi AI hoặc BOOT, đợi báo đang nghe rồi nói. Thả để gửi. Tự kết thúc sau 12 giây, phát câu trả lời tối đa 45 giây |
 
-Trong **Cài đặt**, có thể đặt ba báo thức theo từng ngày trong tuần, chỉnh độ sáng, âm lượng và giao diện sáng/tối. Lịch sử hỏi đáp tùy chọn mặc định tắt. Chưa hỗ trợ kích hoạt bằng từ khóa.
+App **Báo thức** có ba báo thức lặp theo ngày trong tuần. Độ sáng, âm lượng và giao diện sáng/tối nằm trong trung tâm điều khiển và **Cài đặt**. Lịch sử hỏi đáp tùy chọn mặc định tắt. Chưa hỗ trợ kích hoạt bằng từ khóa.
 
-## Nâng cấp qua cáp từ v0.1.0–v0.4.0 hoặc cài lại v0.6.0
+## Nâng cấp qua cáp từ v0.1.0–v0.4.0 hoặc cài lại v0.7.0
 
 Tải và giải nén kho mới. Dùng Python và esptool 5.x như phần dưới, thay COM5 theo máy. Lệnh này chỉ cho phép nâng cấp khi bản sao Flash cho thấy đúng ứng dụng (ở bất kỳ vùng nào) và vùng NVS ở cùng vị trí trong bảng phân vùng mới. Công cụ sao lưu rồi ghi mọi thứ trừ NVS, bao gồm Wi-Fi và API. Sau khi nạp, máy chạy từ vùng ota_0. Không thể khôi phục hẹn đếm ngược vốn chỉ có trong RAM ở v0.1.0.
 
@@ -98,7 +124,7 @@ Thiết bị lưu thông tin vào NVS rồi tự khởi động lại. NVS bản
 
 ## Tệp nạp và khôi phục
 
-- [FNK0104N-ST77922-v0.6.0.bin](dist/FNK0104N-ST77922-v0.6.0.bin) là ảnh gộp gồm bootloader, bảng phân vùng và ứng dụng, dùng địa chỉ **0x0**. [Đối chiếu SHA-256](dist/SHA256SUMS).
+- [FNK0104N-ST77922-v0.7.0.bin](dist/FNK0104N-ST77922-v0.7.0.bin) là ảnh gộp gồm bootloader, bảng phân vùng và ứng dụng, dùng địa chỉ **0x0**. [Đối chiếu SHA-256](dist/SHA256SUMS).
 - Nếu muốn khôi phục, dùng đúng tệp sao lưu của chính bo đó, thay tên tệp và COM thực tế. Lệnh sau ghi lại toàn bộ Flash.
 
 ```powershell
@@ -110,12 +136,9 @@ Thiết bị lưu thông tin vào NVS rồi tự khởi động lại. NVS bản
 Trong ESP-IDF 5.5.2 đã kích hoạt, chạy `idf.py build`. ESP-IDF sẽ tải esp_codec_dev theo dependencies.lock. Trên Linux, chạy `bash tools/build.sh` để tạo lại tệp gộp và SHA-256. Thư mục main có driver phần cứng, lịch, giao diện và giao tiếp HTTPS. Có thể tạo lại bảng lịch bằng ephem 4.2.1 và tools/calendar_vn.py. Phông chữ đóng gói từ DejaVu Sans Bold bằng Pillow và tools/font.py.
 
 ```bash
-g++ -std=c++17 -I main tests/desk.cpp -o /tmp/test-desk && /tmp/test-desk
-g++ -std=c++17 -I main tests/schedule.cpp -o /tmp/test-schedule && /tmp/test-schedule
-g++ -std=c++17 -I main tests/games.cpp -o /tmp/test-games && /tmp/test-games
-g++ -std=c++17 -I main tests/stream.cpp -o /tmp/test-stream && /tmp/test-stream
-g++ -std=c++17 -I main tests/screen.cpp main/ui.cpp -o /tmp/screen && /tmp/screen
-ffmpeg -v error -y -f rawvideo -pix_fmt rgb565be -s 480x320 -i screen.raw preview.png
+for t in schedule games stream; do g++ -std=c++17 -I main tests/$t.cpp -o /tmp/test-$t && /tmp/test-$t; done
+for t in desk shell screen; do g++ -std=c++17 -O1 -I main tests/$t.cpp main/ui.cpp -o /tmp/test-$t && /tmp/test-$t; done
+ffmpeg -v error -y -f rawvideo -pix_fmt rgb565be -s 480x320 -i home.raw preview.png
 python -m pip install -r gateway/requirements.txt
 python -m unittest discover -s tests -v
 ```

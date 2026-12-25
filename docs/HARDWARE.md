@@ -4,7 +4,7 @@ Mục tiêu là **3,5 inch ST77922 Touch**, ESP32-S3, Flash 16 MB, PSRAM Octal 8
 
 | Chức năng | GPIO | Ghi chú |
 | --- | --- | --- |
-| ST77922 QSPI | CLK 12, CS 10, D0 11, D1 13, D2 14, D3 9 | SPI2, mode 0, 40 MHz |
+| ST77922 QSPI | CLK 12, CS 10, D0 11, D1 13, D2 14, D3 9 | SPI2, mode 0, 80 MHz (như thư viện của Freenove) |
 | Đèn nền | 41 | PWM 5 kHz, mức cao bật |
 | I²C chung | SDA 38, SCL 39 | Cảm ứng 0x55, ES8311 0x18 theo địa chỉ 7 bit |
 | Cảm ứng ST77922 | RESET 48, INT 47 | Đọc trạng thái bằng I²C, xoay tọa độ đồng bộ với LCD |

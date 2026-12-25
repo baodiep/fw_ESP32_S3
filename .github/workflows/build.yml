@@ -11,8 +11,8 @@ permissions:
   contents: write
 
 env:
-  IMAGE: FNK0104N-ST77922-v0.6.0.bin
-  PRERELEASE: v0.6.0-rc1
+  IMAGE: FNK0104N-ST77922-v0.7.0.bin
+  PRERELEASE: v0.7.0-rc1
 
 jobs:
   build:
@@ -20,12 +20,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Host tests (calendar, timer, touch, keyboard)
+      - name: Host tests (calendar, timer, games, radio, touch, transitions)
         run: |
-          g++ -std=c++17 -Wall -I main tests/desk.cpp -o /tmp/test-desk && /tmp/test-desk
-          g++ -std=c++17 -Wall -I main tests/schedule.cpp -o /tmp/test-schedule && /tmp/test-schedule
-          g++ -std=c++17 -Wall -I main tests/games.cpp -o /tmp/test-games && /tmp/test-games
-          g++ -std=c++17 -Wall -I main tests/stream.cpp -o /tmp/test-stream && /tmp/test-stream
+          for t in schedule games stream; do g++ -std=c++17 -O1 -Wall -I main tests/$t.cpp -o /tmp/test-$t & done
+          for t in desk shell; do g++ -std=c++17 -O1 -Wall -I main tests/$t.cpp main/ui.cpp -o /tmp/test-$t & done
+          wait
+          for t in schedule games stream desk shell; do /tmp/test-$t; done
 
       - name: Render screen previews
         run: |
@@ -33,7 +33,8 @@ jobs:
           g++ -std=c++17 -Wall -I main tests/screen.cpp main/ui.cpp -o /tmp/screen && /tmp/screen
           mkdir -p previews
           for f in *.raw; do
-            ffmpeg -v error -y -f rawvideo -pix_fmt rgb565be -s 480x320 -i "$f" "previews/${f%.raw}.png"
+            case $f in *-tall.raw) size=320x480 ;; *) size=480x320 ;; esac
+            ffmpeg -v error -y -f rawvideo -pix_fmt rgb565be -s $size -i "$f" "previews/${f%.raw}.png"
           done
 
       - name: Build with ESP-IDF 5.5.2
@@ -78,21 +79,21 @@ jobs:
         with:
           tag_name: ${{ env.PRERELEASE }}
           target_commitish: ${{ github.sha }}
-          name: v0.6.0 (thử nghiệm) · Radio, trò chơi, màn hình nghỉ
+          name: v0.7.0 (thử nghiệm) · Giao diện kiểu điện thoại
           prerelease: true
           overwrite_files: true
           body: |
-            Bản thử nghiệm cho Freenove FNK0104N (ST77922, Flash 16 MB). Đang chạy v0.5.0: vào Cài đặt → Cập nhật.
+            Bản thử nghiệm cho Freenove FNK0104N (ST77922, Flash 16 MB). Đang chạy v0.5.0 trở lên: vào Cài đặt → Cập nhật.
             Bản cũ hơn: nạp qua cáp một lần bằng `tools/flash.py COMx --upgrade` (giữ Wi-Fi và báo thức).
             Commit: ${{ github.sha }}
           files: |
             dist/${{ env.IMAGE }}
             dist/SHA256SUMS
             ota/fw_ESP32_S3.bin
-            previews/radio.png
-            previews/merge.png
-            previews/sudoku.png
-            previews/rest.png
+            previews/home.png
+            previews/apps.png
+            previews/centre.png
+            previews/home-tall.png
 
       - name: Publish the OTA feed
         if: github.event_name == 'push' && github.ref == 'refs/heads/ota'

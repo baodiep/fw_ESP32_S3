@@ -15,7 +15,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SIZE = 16 * 1024 * 1024
-NAME = 'FNK0104N-ST77922-v0.6.0.bin'
+NAME = 'FNK0104N-ST77922-v0.7.0.bin'
 
 
 def verify():

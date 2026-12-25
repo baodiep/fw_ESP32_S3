@@ -14,19 +14,18 @@ Firmware dùng bộ nhớ Flash trên FNK0104N. Mục `desk/config` của v0.1.0
 | Mất Wi-Fi nhưng vẫn còn nguồn sau khi đã có giờ | Đồng hồ, lịch và hẹn giờ tiếp tục chạy |
 | Báo thức lặp | Đồng bộ lại ngay trong phút hẹn sẽ đổ chuông. Nếu đã qua phút hẹn, báo lỡ và tính lần kế tiếp. Nhiều lần lỡ của cùng một báo thức được gộp |
 
-![Đang chờ giờ](pending.png)
 ![Thông báo lỡ hẹn](missed.png)
 
 Không có RTC rời hoặc nguồn dự phòng. Máy tắt hoàn toàn sẽ không phát chuông và không tự đo được thời gian mất điện. Bản này không tự bật nguồn để báo thức.
 
 ## Cài trên màn hình
 
-- Chạm **Cài đặt**. Chọn một trong ba mốc báo thức. Dùng dấu cộng và trừ ở hai bên giờ, phút. Chọn ngày lặp, bật báo thức, bấm **Lưu**. Mặc định cả ba đều tắt. **T2** là thứ Hai, **CN** là Chủ nhật.
-- Chọn **Âm lượng và màn hình** để đổi âm lượng 0–100%, độ sáng 10–100% hoặc giao diện sáng/tối. Chạm **Lưu** để giữ thiết lập. Mức 0% tắt âm thanh, màn hình vẫn hiện thông báo.
+- Mở app **Báo thức**, chạm một trong ba mốc. Dùng dấu cộng và trừ ở hai bên giờ, phút. Chọn ngày lặp rồi bấm **Lưu**, báo thức tự bật. Công tắc trong danh sách để bật tắt. Mặc định cả ba đều tắt. **T2** là thứ Hai, **CN** là Chủ nhật.
+- Vuốt từ cạnh trên xuống, hoặc vào **Cài đặt → Sáng và âm lượng**, để đổi âm lượng 0–100%, độ sáng 10–100% hoặc giao diện sáng/tối. Thay đổi có hiệu lực và được lưu ngay. Mức 0% tắt âm thanh, màn hình vẫn hiện thông báo.
 - Hẹn đếm ngược và báo thức lặp chạy độc lập. Khi chuông kêu, chạm màn hình hoặc BOOT. Sau 60 giây chưa xác nhận, màn hình chuyển thành thông báo lỡ hẹn.
 
 ![Cài báo thức](alarm.png)
-![Âm lượng và màn hình](options.png)
+![Độ sáng và âm lượng](display.png)
 
 ## Đặt giờ bằng máy tính khi thiếu Internet
 

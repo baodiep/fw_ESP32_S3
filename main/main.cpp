@@ -2,6 +2,7 @@
 #include "network.h"
 #include "ota.h"
 #include "radio.h"
+#include "shell.h"
 #include "storage.h"
 #include "xiaozhi.h"
 #include "esp_timer.h"
@@ -30,6 +31,11 @@ std::atomic_int requestedVolume{55};
 int64_t ms() {
     return esp_timer_get_time() / 1000;
 }
+struct Panel : Host {
+    int64_t ms() override { return ::ms(); }
+    void show(const uint16_t *frame, int turn, bool all) override { board::show(frame, turn, all); }
+    void present(const Motion &motion, int turn) override { board::present(motion, turn); }
+} panel;
 void pauseMs(int n) {
     vTaskDelay(pdMS_TO_TICKS(n));
 }
@@ -182,22 +188,31 @@ extern "C" void app_main() {
     }
     if (!sound)
         ESP_LOGW("desk", "Audio unavailable, visual timer active");
-    Schedule schedule{};
+    static Schedule schedule{};
     const bool readable = storage::load(schedule);
     static Screen view{}; // the games make it large for this stack
     storage::loadExtras(view.extras);
-    Swipe swipe{};
     view.noStorage = !readable;
     useXiaozhi = schedule.data.options.protocol == 0;
     xz::enable(useXiaozhi);
     view.echo = !useXiaozhi && !net::configured();
+    uint16_t *frames[3];
+    for (auto &f : frames)
+        if (!(f = (uint16_t *)heap_caps_malloc(480 * 320 * 2, MALLOC_CAP_SPIRAM))) {
+            ESP_LOGE("desk", "No memory for the screen");
+            return;
+        }
+    size_t fontLength;
+    const unsigned char *font = board::font(fontLength);
+    static Shell shell(view, schedule, panel, frames[0], frames[1], frames[2], font, fontLength);
+    shell.begin();
     view.minutes = schedule.data.minutes;
-    Key last = Key::None, candidate = Key::None;
+    bool held = false;
     int64_t since = 0, changed = 0, retry = 0;
     time_t previous = -1;
     int brightness = -1;
     unsigned wifiSeen = ~0u, talkSeen = ~0u, updateSeen = ~0u, radioSeen = ~0u;
-    bool bootReady = false, confirmed = false;
+    bool bootReady = false, confirmed = false, wanted = false;
     const int64_t started = ms();
     int64_t touched = started;
     for (;;) {
@@ -214,34 +229,32 @@ extern "C" void app_main() {
         auto &data = schedule.data;
         if (!board::held())
             bootReady = true;
-        Key k = bootReady && board::held() ? Key::Ask : board::touch(view.visible());
         view.seed = esp_random();
-        int fx, fy;
-        bool finger = board::finger(fx, fy);
-        if (Key slide = swipe.update(finger && view.visible() == Page::Merge, fx, fy);
-            slide != Key::None) {
-            navigate(view, schedule, slide, now, epoch);
+        int x, y;
+        const bool finger = board::finger(x, y);
+        redraw |= shell.touch(finger, x, y, now, epoch);
+        // BOOT asks from any page, or silences an alarm.
+        const bool boot = bootReady && board::held();
+        if (boot != held && now - since >= 30) {
+            held = boot;
+            since = now;
+            if (boot && (data.ringing || data.missed))
+                schedule.dismiss(), bootReady = false; // not a question as well
+            else if (boot)
+                view.resting = false;
             redraw = true;
         }
-        if (k != candidate) {
-            candidate = k;
-            since = now;
-        }
-        if (k != last && now - since >= 30) {
-            pressed = k == Key::Ask && !data.ringing && !data.missed;
-            if (last == Key::None && k != Key::None) {
-                if (data.ringing || data.missed)
-                    schedule.dismiss();
-                else if (k == Key::Ask) {
-                    view.resting = false;
-                    ask();
-                } else if (view.resting)
-                    view.resting = false; // this touch only wakes the screen
-                else
-                    navigate(view, schedule, k, now, epoch);
-                redraw = true;
+        const bool want = (held && bootReady) || shell.asking;
+        if (want != wanted) {
+            wanted = want;
+            pressed = want && !data.ringing && !data.missed;
+            if (pressed) {
+                if (view.page != Page::Talk && !view.update.busy())
+                    navigate(view, schedule, launch(Page::Talk), now, epoch);
+                view.sheet = false;
+                ask();
             }
-            last = k;
+            redraw = true;
         }
         if (view.action == Action::Scan)
             net::scan();
@@ -300,7 +313,7 @@ extern "C" void app_main() {
             if (readable && !storage::saveExtras(view.extras))
                 ESP_LOGW("desk", "Extras not saved");
         }
-        if (k != Key::None || finger || talking || data.ringing || data.missed || view.update.busy())
+        if (held || finger || talking || data.ringing || data.missed || view.update.busy())
             touched = now;
         if (int minutes = restMinutes[view.extras.rest]; minutes && !view.resting &&
                                                          now - touched >= minutes * 60000LL) {
@@ -333,16 +346,20 @@ extern "C" void app_main() {
             view.localOnly = data.deadline == -1;
             view.ringing = data.ringing;
             view.missed = data.missed;
-            const auto &opts = view.visible() == Page::Options ? view.choices : data.options;
-            requestedVolume = opts.volume;
-            board::show(view);
-            int light = view.visible() == Page::Saver ? std::max(5, opts.brightness / 5) : opts.brightness;
-            if (brightness != light) {
-                brightness = light;
-                board::brightness(brightness);
-            }
+            view.nextAlarm = epoch ? schedule.nextAlarm() : 0;
+            view.freeKb = int(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024);
+            view.upMinutes = int((now - started) / 60000);
+            shell.update(true);
             previous = epoch;
         }
-        pauseMs(12);
+        // Follows the sliders at once, without waiting for the picture.
+        const auto &opts = data.options;
+        requestedVolume = opts.volume;
+        const int light = view.visible() == Page::Saver ? std::max(5, opts.brightness / 5) : opts.brightness;
+        if (brightness != light) {
+            brightness = light;
+            board::brightness(brightness);
+        }
+        pauseMs(shell.touching() ? 2 : 10);
     }
 }

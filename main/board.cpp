@@ -1,7 +1,6 @@
 // Freenove FNK0104N, ST77922 and ES8311
 #include "panel.h"
 #include "board.h"
-#include "ui.h"
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "driver/i2c_master.h"
@@ -13,6 +12,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include <atomic>
 #include <cstring>
 #include "esp_timer.h"
 
@@ -21,12 +21,14 @@ static spi_device_handle_t lcd;
 static i2c_master_bus_handle_t bus;
 static i2c_master_dev_handle_t tddi;
 static esp_codec_dev_handle_t codec;
-static uint16_t *frame, *previous, *stage;
+static uint16_t *previous, *lines, *stage[2];
+static spi_transaction_t job;
+static bool flying;
+static int turnNow;
 static uint8_t contacts;
-static bool touching;
-static int fingerX, fingerY;
-extern const unsigned char font[] asm("_binary_deskfont_bin_start");
-extern const unsigned char endFont[] asm("_binary_deskfont_bin_end");
+static std::atomic<uint32_t> contact{}; // down << 31 | x << 16 | y, on the panel
+extern const unsigned char fontData[] asm("_binary_deskfont_bin_start");
+extern const unsigned char fontEnd[] asm("_binary_deskfont_bin_end");
 struct Setting {
     uint8_t reg, size, wait, payload[16];
 };
@@ -62,36 +64,48 @@ static void initTouch() {
     }
     ESP_LOGW("board", "Touch not ready; physical BOOT button available");
 }
-desk::Key touch(desk::Page page) {
-    static desk::Key key = desk::Key::None;
-    static int64_t last = 0;
-    uint8_t info = 0, points[70];
-    if (!contacts)
-        return desk::Key::None;
-    // Reading the entire coordinate report acknowledges it. A quiet bus may
-    // mean the same contact is still down, not a release.
-    if (!readTouch(0x10, &info, 1)) {
-        if (esp_timer_get_time() - last > 150000)
-            key = desk::Key::None, touching = false;
-    } else if ((info & 8) && readTouch(0x14, points, contacts * 7)) {
-        touching = fnk::locate(points, contacts, fingerX, fingerY);
-        key = touching ? desk::hit(fingerX, fingerY, page) : desk::Key::None;
-        last = esp_timer_get_time();
+// Its own task, so slow I2C does not hold back an animation.
+static void watchTouch(void *) {
+    int64_t last = 0;
+    uint8_t info, points[70];
+    for (;;) {
+        // Reading the entire coordinate report acknowledges it. A quiet bus may
+        // mean the same contact is still down, not a release.
+        info = 0;
+        if (!readTouch(0x10, &info, 1)) {
+            if (esp_timer_get_time() - last > 150000)
+                contact = 0;
+        } else if ((info & 8) && readTouch(0x14, points, contacts * 7)) {
+            int x, y;
+            contact = fnk::locate(points, contacts, x, y) ? 1u << 31 | uint32_t(x) << 16 | uint32_t(y) : 0;
+            last = esp_timer_get_time();
+        }
+        vTaskDelay(pdMS_TO_TICKS(8));
     }
-    return key;
 }
 bool finger(int &x, int &y) {
-    x = fingerX, y = fingerY;
-    return touching;
+    const uint32_t c = contact;
+    fnk::place(turnNow, c >> 16 & 0x7fff, c & 0xffff, x, y);
+    return c >> 31;
 }
-static void transfer(uint8_t reg, const void *block, int bytes, bool quad = false) {
+const unsigned char *font(size_t &length) {
+    length = fontEnd - fontData;
+    return fontData;
+}
+static void transfer(uint8_t reg, const void *block, int bytes) {
     spi_transaction_t t{};
-    t.cmd = quad ? 0x32 : 0x02;
+    t.cmd = 0x02;
     t.addr = uint32_t(reg) << 8;
     t.tx_buffer = bytes ? block : nullptr;
     t.length = bytes * 8;
-    t.flags = quad ? SPI_TRANS_MODE_QIO : 0;
     ESP_ERROR_CHECK(spi_device_polling_transmit(lcd, &t));
+}
+// Waits until the strip on its way to the display has been sent.
+static void land() {
+    spi_transaction_t *done;
+    if (flying)
+        ESP_ERROR_CHECK(spi_device_get_trans_result(lcd, &done, portMAX_DELAY));
+    flying = false;
 }
 static void range(uint8_t reg, int low, int high) {
     uint8_t b[] = {uint8_t(low >> 8), uint8_t(low), uint8_t(high >> 8), uint8_t(high)};
@@ -124,17 +138,18 @@ bool init() {
     spi_device_interface_config_t dev{};
     dev.command_bits = 8;
     dev.address_bits = 24;
-    dev.clock_speed_hz = 40000000;
+    dev.clock_speed_hz = 80000000; // as in Freenove's own driver
     dev.spics_io_num = 10;
     dev.queue_size = 1;
     dev.flags = SPI_DEVICE_HALFDUPLEX;
     if (spi_bus_initialize(SPI2_HOST, &cfg, SPI_DMA_CH_AUTO) != ESP_OK ||
         spi_bus_add_device(SPI2_HOST, &dev, &lcd) != ESP_OK)
         return false;
-    frame = (uint16_t *)heap_caps_malloc(480 * 320 * 2, MALLOC_CAP_SPIRAM);
     previous = (uint16_t *)heap_caps_calloc(480 * 320, 2, MALLOC_CAP_SPIRAM);
-    stage = (uint16_t *)heap_caps_malloc(fnk::count * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    if (!frame || !previous || !stage)
+    lines = (uint16_t *)heap_caps_malloc(fnk::count * 2, MALLOC_CAP_INTERNAL);
+    for (auto &s : stage)
+        s = (uint16_t *)heap_caps_malloc(fnk::count * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!previous || !lines || !stage[0] || !stage[1])
         return false;
     vTaskDelay(pdMS_TO_TICKS(120));
     for (auto &op : startup) {
@@ -156,20 +171,48 @@ bool init() {
     if (ledc_timer_config(&timer) != ESP_OK || ledc_channel_config(&channel) != ESP_OK)
         return false;
     initTouch();
+    if (contacts && xTaskCreate(watchTouch, "touch", 3072, nullptr, 4, nullptr) != pdPASS)
+        ESP_LOGW("board", "Touch task not started");
     return true;
 }
-void show(const desk::Screen &s) {
-    draw(s, frame, font, endFont - font);
-    for (int y = 0; y < 320; y += fnk::rows) {
-        auto p = frame + y * 480, old = previous + y * 480;
-        if (!memcmp(old, p, fnk::count * 2))
+// Sends one strip while the next one is being prepared.
+static void send(int turn, int y, const uint16_t *src) {
+    static int side = 0;
+    side ^= 1;
+    fnk::rotate(turn, src, stage[side]);
+    const auto w = fnk::window(turn, y);
+    land();
+    range(0x2a, w.x0, w.x1);
+    range(0x2b, w.y0, w.y1);
+    job = {};
+    job.cmd = 0x32;
+    job.addr = 0x3c << 8;
+    job.tx_buffer = stage[side];
+    job.length = fnk::count * 16;
+    job.flags = SPI_TRANS_MODE_QIO;
+    ESP_ERROR_CHECK(spi_device_queue_trans(lcd, &job, portMAX_DELAY));
+    flying = true;
+}
+void show(const uint16_t *frame, int turn, bool all) {
+    turnNow = turn;
+    for (int y = 0, W = turn & 1 ? 320 : 480; y < 480 * 320 / W; y += fnk::rows(turn)) {
+        auto p = frame + y * W;
+        auto old = previous + y * W;
+        if (!all && !memcmp(old, p, fnk::count * 2))
             continue;
-        fnk::rotate(p, stage);
-        range(0x2a, 320 - y - fnk::rows, 319 - y);
-        range(0x2b, 0, 479);
-        transfer(0x3c, stage, fnk::count * 2, true);
-        memcpy(old, p, fnk::count * 2);
+        memcpy(lines, p, fnk::count * 2);
+        send(turn, y, lines);
+        memcpy(old, lines, fnk::count * 2);
     }
+    land();
+}
+void present(const Motion &motion, int turn) {
+    for (int y = 0; y < motion.H; y += fnk::rows(turn)) {
+        for (int j = 0; j < fnk::rows(turn); j++)
+            composeRow(motion, y + j, lines + j * motion.W);
+        send(turn, y, lines);
+    }
+    land();
 }
 void brightness(int value) {
     ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 1023 * value / 100);

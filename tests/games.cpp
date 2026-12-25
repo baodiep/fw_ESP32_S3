@@ -81,39 +81,21 @@ int main() {
     uint8_t bad[81]{5, 5};
     assert(solver.solve(bad, 2) == 0);
 
-    // Touch: utilities, stations, cells and digits.
-    assert(hit(100, 100, Page::Apps) == Key::Radio && hit(400, 100, Page::Apps) == Key::Merge);
-    assert(hit(100, 230, Page::Apps) == Key::Sudoku && hit(400, 230, Page::Apps) == Key::Rest);
-    for (int i = 0; i < stationCount; i++)
-        assert(hit(16 + i % 3 * 152 + 72, 92 + i / 3 * 44 + 20, Page::Radio) == Key(int(Key::Station0) + i));
-    for (int i = 0; i < 81; i++)
-        assert(hit(sudokuLeft + i % 9 * sudokuCell + 17, sudokuTop + i / 9 * sudokuCell + 17, Page::Sudoku) ==
-               Key(int(Key::Cell0) + i));
-    for (int i = 0; i < 9; i++)
-        assert(hit(padLeft + i % 3 * padX + 23, padTop + i / 3 * padY + 23, Page::Sudoku) ==
-               Key(int(Key::Digit1) + i));
-    for (int i = 0; i < 5; i++)
-        assert(hit(16 + i * 91 + 42, 140, Page::Rest) == Key(int(Key::Rest0) + i));
-    assert(hit(0, 0, Page::Saver) == Key::Dismiss);
-
     Screen v{};
     Schedule s{};
     auto go = [&](Key k) { navigate(v, s, k, 0, 0); };
-    go(Key::Apps);
-    go(Key::Radio);
-    go(Key(int(Key::Station0) + 4));
+    go(launch(Page::Radio));
+    go(plus(Key::Station0, 4));
     assert(v.tuned == 4);
-    go(Key(int(Key::Station0) + 2));
+    go(plus(Key::Station0, 2));
     assert(v.tuned == 2);
-    go(Key::Plus);
-    assert(s.data.options.volume == 60 && s.dirty);
     go(Key::Back);
-    assert(v.page == Page::Apps && v.tuned == 2); // keeps playing on other pages
-    go(Key::Radio);
-    go(Key(int(Key::Station0) + 2));
+    assert(v.page == Page::Home && v.tuned == 2); // keeps playing on other pages
+    go(launch(Page::Radio));
+    go(plus(Key::Station0, 2));
     assert(v.tuned == -1);
     go(Key::Back);
-    go(Key::Merge);
+    go(launch(Page::Merge));
     assert(v.page == Page::Merge && v.merge.started);
     v.merge = Merge{};
     v.merge.started = true;
@@ -125,34 +107,25 @@ int main() {
     go(Key::New);
     assert(!v.sure && v.merge.score == 0);
     go(Key::Back);
-    go(Key::Sudoku);
+    go(launch(Page::Sudoku));
     assert(v.sudoku.started);
     int cell = 0;
     while (v.sudoku.given[cell])
         cell++;
-    go(Key(int(Key::Cell0) + cell));
-    go(Key(int(Key::Digit1) + 6));
+    go(plus(Key::Cell0, cell));
+    go(plus(Key::Digit1, 6));
     assert(v.sudoku.value[cell] == 7);
     go(Key::New);
     assert(v.sure && v.sudoku.value[cell] == 7);
     go(Key::Erase);
     assert(!v.sure && !v.sudoku.value[cell]);
     go(Key::Back);
-    go(Key::Rest);
-    go(Key(int(Key::Rest0) + 0));
+    go(launch(Page::Rest));
+    go(plus(Key::Rest0, 0));
     assert(v.extras.rest == 0 && v.extras.valid());
     go(Key::RestNow);
     assert(v.visible() == Page::Saver);
     v.ringing = 1;
     assert(v.visible() == Page::Alert); // an alarm shows over the resting screen
-
-    Swipe w;
-    assert(w.update(true, 100, 100) == Key::None && w.update(true, 120, 104) == Key::None);
-    assert(w.update(true, 150, 108) == Key::SlideRight && w.update(true, 300, 100) == Key::None);
-    assert(w.update(false, 0, 0) == Key::None && w.update(true, 200, 200) == Key::None);
-    assert(w.update(true, 190, 150) == Key::SlideUp);
-    w.update(false, 0, 0);
-    w.update(true, 420, 100);
-    assert(w.update(true, 200, 100) == Key::None); // began on the buttons
     puts("Games, radio page and resting screen tests passed");
 }
