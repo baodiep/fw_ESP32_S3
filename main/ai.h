@@ -219,6 +219,42 @@ inline std::string spoken(const std::string &t) {
     return out;
 }
 
+// How many bytes to read aloud per request. Bing, behind Edge TTS, answers 413
+// to a few sentences at once; other services take the whole answer.
+constexpr size_t shortest = 40;
+inline size_t portion(const std::string &model) {
+    return model.compare(0, 8, "edge-tts") ? 4000 : 160;
+}
+// Takes the next part of at most `most` bytes off `text`: up to the end of a
+// sentence if one fits, else a comma, else a space, never inside a letter.
+inline std::string piece(std::string &text, size_t most) {
+    text.erase(0, std::min(text.find_first_not_of(' '), text.size()));
+    size_t cut = text.size();
+    if (cut > most) {
+        cut = 0;
+        for (const char *marks : {".!?", ",;:", ""}) {
+            for (size_t i = 1; i <= most && !cut; i++) {
+                const size_t at = most + 1 - i; // text[at] is the space after it
+                if (text[at] == ' ' && (!*marks || strchr(marks, text[at - 1])))
+                    cut = at;
+            }
+            if (cut)
+                break;
+        }
+        if (!cut)
+            cut = clip(text, most).size();
+    }
+    std::string out = text.substr(0, cut);
+    text.erase(0, cut);
+    text.erase(0, std::min(text.find_first_not_of(' '), text.size()));
+    return out;
+}
+// Some routers wrap the refusal: "502: Bing TTS failed: 413".
+inline bool tooLong(int status, const std::string &answer) {
+    return status == 413 || (status >= 400 && (answer.find("failed: 413") != std::string::npos ||
+                                               answer.find("too long") != std::string::npos));
+}
+
 // Form around a 16 kHz mono recording: `head`, the samples, then `tail`.
 struct Form {
     static constexpr const char *type = "multipart/form-data; boundary=desk7f3a91c2e5b8";

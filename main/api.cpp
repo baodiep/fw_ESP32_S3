@@ -193,9 +193,10 @@ Reply hear(const ai::Config &c, const int16_t *pcm, int samples, const Stop &sto
                  {form.tail.data(), form.tail.size()}},
                 nullptr, stop);
 }
-// Empty when the sound was good, or the reason.
-std::string speak(const ai::Config &c, const std::string &text,
-                  const std::function<bool(const int16_t *, int)> &sink, const Stop &stop) {
+// Reads one part aloud. Empty when the sound was good, or the reason; `split`
+// tells that the service wants less text at once, and then nothing was heard.
+std::string say(const ai::Config &c, const std::string &text,
+                const std::function<bool(const int16_t *, int)> &sink, const Stop &stop, bool &split) {
     std::unique_ptr<stream::Resampler> convert(new (std::nothrow) stream::Resampler);
     if (!convert)
         return "Không đủ bộ nhớ";
@@ -228,16 +229,38 @@ std::string speak(const ai::Config &c, const std::string &text,
     };
     // WAV is asked for, but some services send MP3 all the same.
     std::string body = "{\"model\":" + ai::quote(c.tts) + ",\"voice\":" + ai::quote(c.voice) +
-                       ",\"input\":" + ai::quote(ai::spoken(text)) + ",\"response_format\":\"wav\"}";
+                       ",\"input\":" + ai::quote(text) + ",\"response_format\":\"wav\"}";
     auto reply = post(speechUrl(c, "/audio/speech"), speechKey(c), "application/json", {{body.data(), body.size()}},
                       [&](const char *p, int size) { return sound.feed(p, size, fromWav, fromMp3); }, stop);
     if (n && more)
         sink(out, n);
     if (mp3)
         mp3->finish();
+    split = ai::tooLong(reply.status, reply.text);
     if (reply.status != 200)
         return reason(reply);
     return wav.sound || (mp3 && mp3->sound) ? "" : "Dịch vụ đọc không trả về WAV hoặc MP3";
+}
+// The whole answer, in as many parts as the service needs.
+std::string speak(const ai::Config &c, const std::string &text,
+                  const std::function<bool(const int16_t *, int)> &sink, const Stop &stop) {
+    std::string left = ai::spoken(text);
+    size_t most = ai::portion(c.tts);
+    bool more = true;
+    auto pass = [&](const int16_t *pcm, int n) { return more = more && sink(pcm, n); };
+    while (!left.empty() && more && !stop()) {
+        const std::string before = left, part = ai::piece(left, most);
+        if (part.empty())
+            break;
+        bool split = false;
+        const std::string why = say(c, part, pass, stop, split);
+        if (split && part.size() > ai::shortest) {
+            most = std::max(ai::shortest, part.size() / 2);
+            left = before;
+        } else if (!why.empty())
+            return why;
+    }
+    return "";
 }
 
 void probeTask(void *) {

@@ -1,12 +1,16 @@
 # fw_ESP32_S3 · Freenove FNK0104N
 
-Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch**. Phiên bản 0.7.2 dùng ESP-IDF 5.5.2 và C++.
+Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch**. Phiên bản 0.7.3 dùng ESP-IDF 5.5.2 và C++.
 
 > Đã biên dịch cho ESP32-S3 và kiểm tra tệp nạp. Chưa nạp trên bo vật lý hoặc gọi dịch vụ AI thật. Chỉ sử dụng sau khi xác nhận đúng mã FNK0104N, ST77922 và Flash 16 MB.
 
 ![Thao tác trên giao diện mô phỏng](docs/demo.gif)
 
-## Có gì mới trong v0.7.2?
+## Có gì mới trong v0.7.3?
+
+**Đọc được câu trả lời dài qua Edge TTS.** Bing từ chối đoạn chữ dài (lỗi 413), nên máy cắt câu trả lời ở cuối câu hoặc dấu phẩy rồi đọc lần lượt. Dịch vụ nào vẫn báo quá dài thì máy tự cắt nhỏ hơn và thử lại.
+
+## Có gì trong v0.7.2?
 
 **Trợ lý Custom chạy được với 9router chỉ có tài khoản OpenAI Codex.**
 
@@ -121,7 +125,7 @@ Màn hình chính nói rõ lý do chưa có giờ: chưa cài Wi-Fi, đang kết
 
 App **Báo thức** có ba báo thức lặp theo ngày trong tuần. Độ sáng, âm lượng và giao diện sáng/tối nằm trong trung tâm điều khiển và **Cài đặt**. Lịch sử hỏi đáp tùy chọn mặc định tắt. Chưa hỗ trợ kích hoạt bằng từ khóa.
 
-## Nâng cấp qua cáp từ v0.1.0–v0.4.0 hoặc cài lại v0.7.2
+## Nâng cấp qua cáp từ v0.1.0–v0.4.0 hoặc cài lại v0.7.3
 
 Tải và giải nén kho mới. Dùng Python và esptool 5.x như phần dưới, thay COM5 theo máy. Lệnh này chỉ cho phép nâng cấp khi bản sao Flash cho thấy đúng ứng dụng (ở bất kỳ vùng nào) và vùng NVS ở cùng vị trí trong bảng phân vùng mới. Công cụ sao lưu rồi ghi mọi thứ trừ NVS, bao gồm Wi-Fi và API. Sau khi nạp, máy chạy từ vùng ota_0. Không thể khôi phục hẹn đếm ngược vốn chỉ có trong RAM ở v0.1.0.
 
@@ -155,7 +159,7 @@ Thiết bị lưu thông tin vào NVS rồi tự khởi động lại. NVS bản
 
 ## Tệp nạp và khôi phục
 
-- [FNK0104N-ST77922-v0.7.2.bin](dist/FNK0104N-ST77922-v0.7.2.bin) là ảnh gộp gồm bootloader, bảng phân vùng và ứng dụng, dùng địa chỉ **0x0**. [Đối chiếu SHA-256](dist/SHA256SUMS).
+- [FNK0104N-ST77922-v0.7.3.bin](dist/FNK0104N-ST77922-v0.7.3.bin) là ảnh gộp gồm bootloader, bảng phân vùng và ứng dụng, dùng địa chỉ **0x0**. [Đối chiếu SHA-256](dist/SHA256SUMS).
 - Nếu muốn khôi phục, dùng đúng tệp sao lưu của chính bo đó, thay tên tệp và COM thực tế. Lệnh sau ghi lại toàn bộ Flash.
 
 ```powershell

@@ -99,6 +99,31 @@ int main() {
                Form(t, 2).head.find(std::string("\r\n\r\n") + t + "\r\n") != std::string::npos);
     assert(spoken("A & B <c>") == "A  và  B  c ");
 
+    // Long answers are read in parts that end where a speaker would pause.
+    std::string text = "Một hai ba. Bốn năm, sáu bảy tám chín mười";
+    assert(piece(text, 25) == "Một hai ba." && piece(text, 15) == "Bốn năm," && piece(text, 1000) == "sáu bảy tám chín mười" &&
+           text.empty() && piece(text, 9).empty());
+    text = "giá 3.5 triệu đồng";
+    assert(piece(text, 12) == "giá 3.5" && text == "triệu đồng");
+    text = "ếếếếếế";
+    assert(piece(text, 4) == "ế" && text == "ếếếếế");
+    text = "   ";
+    assert(piece(text, 2).empty() && text.empty());
+    const std::string whole = "Công ty Cổ phần Tin học Tân Dân là doanh nghiệp công nghệ thông tin, chuyên phát triển phần mềm. "
+                              "Bạn muốn tìm hiểu về địa chỉ, ban lãnh đạo hay sản phẩm của công ty?";
+    for (size_t most : {shortest, size_t(77), size_t(160), size_t(4000)}) {
+        std::string rest = whole, joined;
+        while (!rest.empty()) {
+            const std::string part = piece(rest, most);
+            assert(!part.empty() && part.size() <= most && (part[0] & 0xc0) != 0x80);
+            joined += (joined.empty() ? "" : " ") + part;
+        }
+        assert(joined == whole);
+    }
+    assert(portion("edge-tts/vi-VN-HoaiMyNeural") == 160 && portion("tts-1") > 900);
+    assert(tooLong(413, "") && tooLong(502, "{\"error\":{\"message\":\"Bing TTS failed: 413\"}}") && !tooLong(200, "failed: 413") &&
+           !tooLong(502, "Bing TTS failed: 429"));
+
     // WAV and MP3 are told apart whatever was asked, in pieces of any size.
     auto sniff = [](const std::string &data, int piece, Sound::Kind kind, const std::string &expect) {
         Sound s;
