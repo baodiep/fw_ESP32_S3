@@ -1,12 +1,29 @@
 # fw_ESP32_S3 · Freenove FNK0104N
 
-Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch**. Phiên bản 0.7.4 dùng ESP-IDF 5.5.2 và C++.
+Trợ lý để bàn bằng tiếng Việt cho **ESP32-S3 3,5 inch ST77922 Touch**. Phiên bản 0.8.0 dùng ESP-IDF 5.5.2 và C++.
 
 > Đã biên dịch cho ESP32-S3 và kiểm tra tệp nạp. Chưa nạp trên bo vật lý hoặc gọi dịch vụ AI thật. Chỉ sử dụng sau khi xác nhận đúng mã FNK0104N, ST77922 và Flash 16 MB.
 
 ![Thao tác trên giao diện mô phỏng](docs/demo.gif)
 
-## Có gì mới trong v0.7.4?
+## Có gì mới trong v0.8.0?
+
+**Ba app mới: Thời tiết, Tỷ giá, Máy tính. Trò chơi Shikaku thay Sudoku; "Gộp số" đổi tên thành "2048".**
+
+![Thời tiết](docs/weather.png) ![Tỷ giá](docs/money.png)
+
+- **Thời tiết:** hiện tại, 12 giờ tới và 5 ngày. Chạm tên thành phố ở góc phải để đổi nơi (18 thành phố). Dữ liệu từ [Open-Meteo](https://open-meteo.com).
+- **Tỷ giá:** mặc định có vàng SJC, bitcoin, VND, USD, Euro, yên Nhật, nhân dân tệ và bảng Anh. **Chọn loại** để thêm bớt trong 18 loại (tối đa 10). Chạm một dòng để lấy loại đó làm gốc. **Đổi tiền** quy đổi một số tiền sang các loại còn lại, **× 10** tăng số tiền.
+- **Máy tính:** nhân chia trước, cộng trừ sau, có ngoặc và phần trăm (`200 + 10%` là 220).
+- Thời tiết và tỷ giá chỉ tải khi đang mở app, tự làm mới sau 15 phút. Tỷ giá ngoại tệ là giá tham khảo cập nhật mỗi ngày, không phải giá mua bán của ngân hàng. Giá vàng (lượng) là giá bán ra của SJC, đọc từ trang của họ; đây không phải API chính thức nên có thể ngừng chạy.
+
+Nguồn: [ExchangeRate-API](https://www.exchangerate-api.com) (ngoại tệ), sjc.com.vn (vàng SJC), [Gold-API](https://gold-api.com) (vàng thế giới, bitcoin).
+
+- **Shikaku:** kéo ngón tay để chia bảng thành các hình chữ nhật, mỗi hình chứa đúng một số và có số ô bằng số đó. Ba mức 6×6, 8×8, 10×10; đề tạo ngay trên máy và luôn có đúng một lời giải.
+
+![Shikaku](docs/shikaku.png) ![Máy tính](docs/calc.png)
+
+## Có gì trong v0.7.4?
 
 **Trợ lý Custom tìm được thông tin trên web.** Vào **Cài đặt → Trợ lý AI**, bật **Tìm web khi cần**. AI tự quyết định khi nào phải tìm. Câu phải tìm sẽ chậm hơn và tốn thêm hạn mức.
 
@@ -91,13 +108,12 @@ Vẽ trang và nhận chạm dùng chung một đoạn mã trong `main/ui.cpp`. 
 Radio, hai trò chơi và màn hình nghỉ.
 
 - **Radio Việt Nam:** VOV1–VOV5, VOV Giao thông (Hà Nội, TP.HCM, Mê Kông), Hà Nội 90 và 96, Hải Phòng, Đồng Tháp. Chạm kênh để nghe, chạm lại hoặc **Dừng** để tắt; vẫn phát khi sang trang khác. Radio tạm ngưng khi hỏi AI, báo thức reo hoặc cập nhật, rồi tự phát lại. Âm thanh được đổi về 16 kHz mono để dùng chung đường loa với mic. Danh sách kênh ở `main/stations.h`; đài đổi địa chỉ thì sửa ở đó.
-- **Gộp số:** vuốt trên bảng 5×4 để dồn ô, hai ô bằng nhau gộp thành số gấp đôi. Hoàn tác được một nước. Máy lưu điểm kỷ lục.
-- **Sudoku:** ba mức Dễ, Vừa, Khó. Đề được tạo ngay trên máy, luôn có đúng một lời giải. Số trùng hàng, cột hoặc khối hiện màu đỏ. Ván đang chơi giữ đến khi tắt máy.
+- **2048:** vuốt trên bảng 5×4 để dồn ô, hai ô bằng nhau gộp thành số gấp đôi. Hoàn tác được một nước. Máy lưu điểm kỷ lục.
 - **Màn hình nghỉ:** đồng hồ lớn trên nền đen, giảm độ sáng, tự bật sau 1, 5 (mặc định), 10 hoặc 30 phút không chạm, hoặc tắt hẳn. Chạm để trở lại đúng trang đang xem. Báo thức vẫn hiện và reo như thường.
 
 ![Radio](docs/radio.png) ![Màn hình nghỉ](docs/rest.png)
 
-![Gộp số](docs/merge.png) ![Sudoku](docs/sudoku.png)
+![2048](docs/merge.png)
 
 ## Có gì trong v0.5.0?
 
@@ -144,7 +160,7 @@ Màn hình chính nói rõ lý do chưa có giờ: chưa cài Wi-Fi, đang kết
 
 App **Báo thức** có ba báo thức lặp theo ngày trong tuần. Độ sáng, âm lượng và giao diện sáng/tối nằm trong trung tâm điều khiển và **Cài đặt**. Lịch sử hỏi đáp tùy chọn mặc định tắt. Chưa hỗ trợ kích hoạt bằng từ khóa.
 
-## Nâng cấp qua cáp từ v0.1.0–v0.4.0 hoặc cài lại v0.7.4
+## Nâng cấp qua cáp từ v0.1.0–v0.4.0 hoặc cài lại v0.8.0
 
 Tải và giải nén kho mới. Dùng Python và esptool 5.x như phần dưới, thay COM5 theo máy. Lệnh này chỉ cho phép nâng cấp khi bản sao Flash cho thấy đúng ứng dụng (ở bất kỳ vùng nào) và vùng NVS ở cùng vị trí trong bảng phân vùng mới. Công cụ sao lưu rồi ghi mọi thứ trừ NVS, bao gồm Wi-Fi và API. Sau khi nạp, máy chạy từ vùng ota_0. Không thể khôi phục hẹn đếm ngược vốn chỉ có trong RAM ở v0.1.0.
 
@@ -178,7 +194,7 @@ Thiết bị lưu thông tin vào NVS rồi tự khởi động lại. NVS bản
 
 ## Tệp nạp và khôi phục
 
-- [FNK0104N-ST77922-v0.7.4.bin](dist/FNK0104N-ST77922-v0.7.4.bin) là ảnh gộp gồm bootloader, bảng phân vùng và ứng dụng, dùng địa chỉ **0x0**. [Đối chiếu SHA-256](dist/SHA256SUMS).
+- [FNK0104N-ST77922-v0.8.0.bin](dist/FNK0104N-ST77922-v0.8.0.bin) là ảnh gộp gồm bootloader, bảng phân vùng và ứng dụng, dùng địa chỉ **0x0**. [Đối chiếu SHA-256](dist/SHA256SUMS).
 - Nếu muốn khôi phục, dùng đúng tệp sao lưu của chính bo đó, thay tên tệp và COM thực tế. Lệnh sau ghi lại toàn bộ Flash.
 
 ```powershell

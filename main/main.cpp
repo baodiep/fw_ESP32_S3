@@ -1,5 +1,6 @@
 #include "api.h"
 #include "board.h"
+#include "feed.h"
 #include "network.h"
 #include "ota.h"
 #include "radio.h"
@@ -225,6 +226,8 @@ extern "C" void app_main() {
     const bool readable = storage::load(schedule);
     static Screen view{}; // the games make it large for this stack
     storage::loadExtras(view.extras);
+    storage::loadPicks(view.picks);
+    view.amount = info::kinds[view.picks.base].amount;
     view.noStorage = !readable;
     useXiaozhi = schedule.data.options.protocol == 0;
     xz::enable(useXiaozhi);
@@ -243,7 +246,7 @@ extern "C" void app_main() {
     int64_t since = 0, changed = 0, retry = 0;
     time_t previous = -1;
     int brightness = -1;
-    unsigned wifiSeen = ~0u, talkSeen = ~0u, apiSeen = ~0u, updateSeen = ~0u, radioSeen = ~0u;
+    unsigned wifiSeen = ~0u, talkSeen = ~0u, apiSeen = ~0u, feedSeen = ~0u, updateSeen = ~0u, radioSeen = ~0u;
     bool bootReady = false, confirmed = false, wanted = false;
     const int64_t started = ms();
     int64_t touched = started;
@@ -308,6 +311,8 @@ extern "C" void app_main() {
             api::web(!view.api.web);
         if (view.action == Action::Sample)
             sample();
+        if (view.action == Action::Fetch)
+            feed::refresh();
         if (view.action == Action::Forget)
             api::forget();
         view.action = Action::None;
@@ -315,6 +320,13 @@ extern "C" void app_main() {
         api::serve((view.page == Page::Api || view.page == Page::Voices || (view.page == Page::Keys && view.entry.field >= 0)) &&
                    !useXiaozhi && net::connected());
         ota::serve(view.page == Page::Update && net::connected());
+        const Page seen = view.visible();
+        feed::tick(seen == Page::Weather, view.picks.city, seen == Page::Money);
+        if (auto r = feed::revision(); r != feedSeen) {
+            feedSeen = r;
+            feed::snapshot(view.weather, view.money);
+            redraw = redraw || seen == Page::Weather || seen == Page::Money;
+        }
         if (auto r = ota::revision(); r != updateSeen) {
             updateSeen = r;
             ota::snapshot(view.update);
@@ -367,6 +379,11 @@ extern "C" void app_main() {
             view.extrasDirty = false;
             if (readable && !storage::saveExtras(view.extras))
                 ESP_LOGW("desk", "Extras not saved");
+        }
+        if (view.picksDirty) {
+            view.picksDirty = false;
+            if (readable && !storage::savePicks(view.picks))
+                ESP_LOGW("desk", "Choices not saved");
         }
         if (held || finger || talking || data.ringing || data.missed || view.update.busy())
             touched = now;

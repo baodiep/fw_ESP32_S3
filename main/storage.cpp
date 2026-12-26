@@ -41,4 +41,13 @@ void loadExtras(desk::Extras &extras) {
 bool saveExtras(const desk::Extras &extras) {
     return nvs_set_blob(handle, "extras", &extras, sizeof extras) == ESP_OK && nvs_commit(handle) == ESP_OK;
 }
+void loadPicks(info::Picks &picks) {
+    info::Picks saved{};
+    size_t length = sizeof saved;
+    if (nvs_get_blob(handle, "picks", &saved, &length) == ESP_OK && length == sizeof saved && saved.valid())
+        picks = saved;
+}
+bool savePicks(const info::Picks &picks) {
+    return nvs_set_blob(handle, "picks", &picks, sizeof picks) == ESP_OK && nvs_commit(handle) == ESP_OK;
+}
 } // namespace storage

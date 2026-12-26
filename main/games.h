@@ -16,7 +16,7 @@ struct Random {
     int below(int n) { return int((uint64_t(next()) * n) >> 32); }
 };
 
-// "Gộp số": slide every tile on a wide 5 x 4 board; equal neighbours merge
+// "2048": slide every tile on a wide 5 x 4 board; equal neighbours merge
 // and double. Each move adds a tile. One move can be taken back.
 enum class Way : uint8_t { Left, Right, Up, Down };
 struct Merge {
@@ -104,132 +104,235 @@ struct Merge {
     }
 };
 
-// Counts solutions up to `limit` without recursion, always filling the cell
-// with the fewest candidates. The first solution stays in `grid`.
-class Solver {
-    uint16_t row[9], col[9], box[9], left[81];
-    uint8_t order[81], work[81];
+// Shikaku: cut the square into rectangles, each around one number that equals
+// its area. Areas are kept as cells, sizes at least one.
+struct Area {
+    uint8_t x{}, y{}, w{}, h{};
+    bool has(int cx, int cy) const { return cx >= x && cy >= y && cx < x + w && cy < y + h; }
+    bool meets(const Area &o) const { return x < o.x + o.w && o.x < x + w && y < o.y + o.h && o.y < y + h; }
+    int size() const { return w * h; }
+};
+// Counts solutions up to `limit` without recursion, always placing the number
+// with the fewest rectangles left.
+class Cutter {
+    static constexpr int most = 50, room = 400; // numbers are 2 or more, on at most 100 cells
+    Area cut[room];
+    uint16_t first[most + 1], at[most], placed[most], full, taken[10];
+    uint8_t order[most];
+    bool used[most];
 
-    int candidates(int i) const { return 511 & ~(row[i / 9] | col[i % 9] | box[i / 27 * 3 + i % 9 / 3]); }
-    void flip(int i, int bit) {
-        row[i / 9] ^= bit;
-        col[i % 9] ^= bit;
-        box[i / 27 * 3 + i % 9 / 3] ^= bit;
+    static int line(const Area &a) { return ((1 << a.w) - 1) << a.x; }
+    bool free(const Area &a) const {
+        for (int y = a.y; y < a.y + a.h; y++)
+            if (taken[y] & line(a))
+                return false;
+        return true;
+    }
+    void flip(const Area &a) {
+        for (int y = a.y; y < a.y + a.h; y++)
+            taken[y] ^= line(a);
     }
 
   public:
     // Returns limit when the search is cut short, so callers stay safe.
-    int solve(uint8_t *grid, int limit, Random *shuffle = nullptr, int steps = 20000) {
-        memset(row, 0, sizeof row);
-        memset(col, 0, sizeof col);
-        memset(box, 0, sizeof box);
-        memcpy(work, grid, 81);
-        for (int i = 0; i < 81; i++)
-            if (work[i]) {
-                int bit = 1 << (work[i] - 1);
-                if (!(candidates(i) & bit))
-                    return 0;
-                flip(i, bit);
+    int solve(const uint8_t *clue, int n, int limit, int steps) {
+        int count = 0, cuts = 0;
+        for (int i = 0; i < n * n; i++) {
+            const int area = clue[i], cx = i % n, cy = i / n;
+            if (!area)
+                continue;
+            if (count == most)
+                return limit;
+            first[count++] = uint16_t(cuts);
+            for (int w = 1; w <= n; w++) {
+                const int h = area / w;
+                if (area % w || h > n)
+                    continue;
+                for (int y = std::max(0, cy - h + 1); y <= std::min(cy, n - h); y++)
+                    for (int x = std::max(0, cx - w + 1); x <= std::min(cx, n - w); x++) {
+                        int inside = 0;
+                        for (int j = y; j < y + h; j++)
+                            for (int k = x; k < x + w; k++)
+                                inside += clue[j * n + k] != 0;
+                        if (inside != 1)
+                            continue;
+                        if (cuts == room)
+                            return limit;
+                        cut[cuts++] = {uint8_t(x), uint8_t(y), uint8_t(w), uint8_t(h)};
+                    }
             }
+        }
+        first[count] = uint16_t(cuts);
+        full = uint16_t((1 << n) - 1);
+        memset(taken, 0, sizeof taken);
+        memset(used, 0, sizeof used);
         int depth = 0, found = 0;
         bool down = true;
         for (;;) {
             if (!steps--)
                 return limit;
-            if (down) {
-                int best = -1, fewest = 10;
-                for (int i = 0; i < 81 && fewest > 1; i++)
-                    if (!work[i])
-                        if (int n = __builtin_popcount(candidates(i)); n < fewest)
-                            fewest = n, best = i;
-                if (best < 0) {
-                    if (!found++)
-                        memcpy(grid, work, 81);
-                    if (found >= limit)
-                        return found;
-                    down = false;
-                    continue;
+            if (down && depth == count) {
+                if (++found >= limit)
+                    return found;
+                down = false;
+            } else if (down) {
+                uint16_t reach[10];
+                memcpy(reach, taken, sizeof reach);
+                int best = -1, fewest = room + 1;
+                for (int i = 0; i < count && fewest; i++) {
+                    if (used[i])
+                        continue;
+                    int live = 0;
+                    for (int k = first[i]; k < first[i + 1]; k++)
+                        if (free(cut[k])) {
+                            ++live;
+                            for (int y = cut[k].y; y < cut[k].y + cut[k].h; y++)
+                                reach[y] |= line(cut[k]);
+                        }
+                    if (live < fewest)
+                        fewest = live, best = i;
                 }
-                order[depth] = uint8_t(best);
-                left[depth++] = uint16_t(candidates(best));
+                down = fewest > 0;
+                for (int y = 0; y < n; y++)
+                    down = down && reach[y] == full; // no cell is out of reach
+                if (down) {
+                    order[depth] = uint8_t(best);
+                    at[depth] = first[best];
+                    placed[depth++] = room;
+                    used[best] = true;
+                }
             }
             if (!depth)
                 return found;
-            int i = order[depth - 1];
-            if (work[i]) {
-                flip(i, 1 << (work[i] - 1));
-                work[i] = 0;
-            }
-            int mask = left[depth - 1];
-            if (!mask) {
+            const int d = depth - 1, i = order[d];
+            if (placed[d] != room)
+                flip(cut[placed[d]]);
+            while (at[d] < first[i + 1] && !free(cut[at[d]]))
+                ++at[d];
+            down = at[d] < first[i + 1];
+            if (down) {
+                placed[d] = at[d]++;
+                flip(cut[placed[d]]);
+            } else {
+                used[i] = false;
                 --depth;
-                down = false;
-                continue;
             }
-            int skip = shuffle ? shuffle->below(__builtin_popcount(mask)) : 0;
-            int pick = mask;
-            while (skip--)
-                pick &= pick - 1;
-            pick &= -pick;
-            left[depth - 1] = uint16_t(mask ^ pick);
-            work[i] = uint8_t(__builtin_ctz(pick) + 1);
-            flip(i, pick);
-            down = true;
         }
     }
 };
 
-struct Sudoku {
-    static constexpr int levels = 3;
-    uint8_t given[81]{}, value[81]{};
-    int8_t selected = -1;
-    uint8_t level{}; // for the next puzzle: easy, medium, hard
+struct Shikaku {
+    static constexpr int levels = 3, most = 50;
+    static constexpr int sizes[levels] = {6, 8, 10};
+    uint8_t clue[100]{}, n = 6;
+    Area drawn[most]{}, trial{}; // `trial` follows the finger, w is 0 when there is none
+    uint8_t count{}, level{}, startX{}, startY{};
     bool started{}, solved{};
 
-    void begin(uint32_t seed) {
-        static Solver solver; // about 370 bytes, kept off the task stack
-        static constexpr int clues[levels] = {42, 34, 28};
+    // Cuts the square at random. False when a single cell is left over.
+    bool split(Random &r) {
+        uint16_t taken[10]{};
+        const int largest = n == 6 ? 6 : n == 8 ? 9 : 12;
+        memset(clue, 0, sizeof clue);
+        count = 0;
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++) {
+                if (taken[y] >> x & 1)
+                    continue;
+                int wide = 1, shapes = 0;
+                while (x + wide < n && !(taken[y] >> (x + wide) & 1))
+                    ++wide;
+                auto fits = [&](int w, int h) { return w * h > 1 && w * h <= largest; };
+                for (int w = 1; w <= wide; w++)
+                    for (int h = 1; h <= n - y; h++)
+                        shapes += fits(w, h);
+                if (!shapes || count == most)
+                    return false;
+                int pick = r.below(shapes);
+                for (int w = 1; w <= wide; w++)
+                    for (int h = 1; h <= n - y; h++)
+                        if (fits(w, h) && !pick--) {
+                            drawn[count++] = {uint8_t(x), uint8_t(y), uint8_t(w), uint8_t(h)};
+                            for (int j = y; j < y + h; j++)
+                                taken[j] |= ((1 << w) - 1) << x;
+                        }
+            }
+        return true;
+    }
+    // Returns the number of puzzles tried; the one kept has one solution.
+    int begin(uint32_t seed) {
+        static Cutter cutter; // about 2 KB, kept off the task stack
         Random r(seed);
-        uint8_t full[81]{}, order[81];
-        while (!solver.solve(full, 1, &r) || !full[80])
-            memset(full, 0, sizeof full);
-        memcpy(given, full, 81);
-        for (int i = 0; i < 81; i++)
-            order[i] = uint8_t(i);
-        for (int i = 80; i > 0; i--)
-            std::swap(order[i], order[r.below(i + 1)]);
-        int left = 81;
-        for (int i = 0; i < 81 && left > clues[level]; i++) {
-            uint8_t kept = given[order[i]], probe[81];
-            given[order[i]] = 0;
-            memcpy(probe, given, 81);
-            if (solver.solve(probe, 2, nullptr, 3000) == 1)
-                --left;
-            else
-                given[order[i]] = kept; // the puzzle needs this clue
+        n = uint8_t(sizes[level]);
+        for (int tried = 1;; tried++) {
+            while (!split(r))
+                ;
+            for (int i = 0; i < count; i++) {
+                const Area &a = drawn[i];
+                clue[(a.y + r.below(a.h)) * n + a.x + r.below(a.w)] = uint8_t(a.size());
+            }
+            if (cutter.solve(clue, n, 2, 400) != 1)
+                continue;
+            clear();
+            started = true;
+            return tried;
         }
-        memcpy(value, given, 81);
-        selected = -1;
-        started = true;
+    }
+    void clear() {
+        count = 0;
+        trial = {};
         solved = false;
     }
-    // The same digit twice in a row, column or box.
-    bool conflict(int i) const {
-        if (!value[i])
-            return false;
-        for (int j = 0; j < 81; j++)
-            if (j != i && value[j] == value[i] &&
-                (j / 9 == i / 9 || j % 9 == i % 9 || (j / 27 == i / 27 && j % 9 / 3 == i % 9 / 3)))
-                return true;
-        return false;
+    // One number inside, and it is the area.
+    bool fits(const Area &a) const {
+        int found = 0, value = 0;
+        for (int y = a.y; y < a.y + a.h; y++)
+            for (int x = a.x; x < a.x + a.w; x++)
+                if (clue[y * n + x])
+                    ++found, value = clue[y * n + x];
+        return found == 1 && value == a.size();
     }
-    void put(int digit) {
-        if (solved || selected < 0 || given[selected])
+    int at(int x, int y) const { // the drawn rectangle over a cell, or -1
+        for (int i = 0; i < count; i++)
+            if (drawn[i].has(x, y))
+                return i;
+        return -1;
+    }
+    // The finger goes down, moves and lifts. Cells outside are brought inside.
+    void press(int x, int y) {
+        if (solved || !started)
             return;
-        value[selected] = value[selected] == digit ? 0 : uint8_t(digit);
+        startX = uint8_t(std::clamp(x, 0, n - 1)), startY = uint8_t(std::clamp(y, 0, n - 1));
+        trial = {startX, startY, 1, 1};
+    }
+    bool drag(int x, int y) { // true when the rectangle changed
+        if (!trial.w)
+            return false;
+        x = std::clamp(x, 0, n - 1), y = std::clamp(y, 0, n - 1);
+        const Area was = trial;
+        trial = {uint8_t(std::min<int>(x, startX)), uint8_t(std::min<int>(y, startY)),
+                 uint8_t(std::abs(x - startX) + 1), uint8_t(std::abs(y - startY) + 1)};
+        return memcmp(&was, &trial, sizeof was) != 0;
+    }
+    void lift() {
+        if (!trial.w)
+            return;
+        const Area a = trial;
+        trial = {};
+        int kept = 0;
+        for (int i = 0; i < count; i++) // a new one replaces what it touches; a tap only removes
+            if (!drawn[i].meets(a))
+                drawn[kept++] = drawn[i];
+        count = uint8_t(kept);
+        if (a.size() > 1 && count < most)
+            drawn[count++] = a;
+        int covered = 0;
         solved = true;
-        for (int i = 0; i < 81; i++)
-            solved = solved && value[i] && !conflict(i);
+        for (int i = 0; i < count; i++) {
+            covered += drawn[i].size();
+            solved = solved && fits(drawn[i]);
+        }
+        solved = solved && covered == n * n;
     }
 };
 } // namespace games

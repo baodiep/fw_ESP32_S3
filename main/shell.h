@@ -103,7 +103,7 @@ class Shell {
     }
 
   private:
-    enum class Mode : uint8_t { Idle, Press, Drag, Hold, Repeat, Slide, Dead };
+    enum class Mode : uint8_t { Idle, Press, Drag, Hold, Repeat, Slide, Draw, Dead };
     desk::Screen &v;
     desk::Schedule &s;
     Host &host;
@@ -135,7 +135,7 @@ class Shell {
         switch (p) {
         case Page::Home: return 0;
         case Page::Alarm: case Page::Display: case Page::Rest: case Page::Update: case Page::About: case Page::Wifi:
-        case Page::Api:
+        case Page::Api: case Page::Cities: case Page::Kinds:
             return 2;
         case Page::Voices: return 3;
         case Page::Keys: return 4;
@@ -162,6 +162,10 @@ class Shell {
             page = Page::Alarms;
         if (page == Page::Display || (screen.from == Page::Settings && screen.page != Page::Home))
             page = Page::Settings;
+        if (page == Page::Cities)
+            page = Page::Weather;
+        if (page == Page::Kinds)
+            page = Page::Money;
         if (page == Page::Keys)
             page = screen.entry.field >= 0 ? Page::Api : Page::Wifi;
         if (page == Page::Api || page == Page::Voices)
@@ -235,6 +239,12 @@ class Shell {
             v.resting = false; // this touch only wakes the screen
             return true;
         }
+        if (page == Page::Shikaku && !v.shikaku.solved && shikakuBoard(v).has(x, y)) {
+            const Square b = shikakuBoard(v);
+            mode = Mode::Draw;
+            v.shikaku.press((x - b.x) / b.size, (y - b.y) / b.size);
+            return true;
+        }
         zone = find(v, x, y);
         const Key key = zone.key;
         mode = Mode::Press;
@@ -291,6 +301,10 @@ class Shell {
         switch (mode) {
         case Mode::Slide:
             return moved && slide(x);
+        case Mode::Draw: {
+            const Square b = shikakuBoard(v);
+            return moved && v.shikaku.drag(std::max(0, x - b.x) / b.size, std::max(0, y - b.y) / b.size);
+        }
         case Mode::Repeat:
             if (ms < again)
                 return false;
@@ -366,6 +380,11 @@ class Shell {
         v.pressed = Key::None;
         if (was == Mode::Hold) {
             asking = false;
+            return true;
+        }
+        if (was == Mode::Draw) {
+            v.shikaku.lift();
+            v.sure = false;
             return true;
         }
         if (was == Mode::Slide) {

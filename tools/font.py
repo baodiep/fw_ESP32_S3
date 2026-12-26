@@ -27,8 +27,8 @@ def pack_glyph(code, size, advance, image):
     out.extend((a&240)+(b>>4) for a,b in zip(raw[::2],raw[1::2]))
 chars.update(c for c in Path("main/stations.h").read_text(encoding="utf-8") if ord(c)>127)
 chars = {c for c in chars if not 0xE000 <= ord(c) < 0xE100}  # icons, drawn below
-for size, alphabet in [(13, sorted(chars)), (18, sorted(chars)), (26, "0123456789:"),
-                       (76, "0123456789:-"), (130, "0123456789:-")]:
+for size, alphabet in [(13, sorted(chars)), (18, sorted(chars)), (26, "0123456789:.,-−+×÷%()= °"),
+                       (76, "0123456789:-°"), (130, "0123456789:-")]:
     font = ImageFont.truetype(face,size)
     for c in sorted(alphabet):
         w = round(font.getlength(c))
@@ -82,11 +82,6 @@ def calendar(p):
 def merge(p):
     p.box(3, 3, 11, 11, 2.5, line=2); p.box(9, 9, 13, 13, 3, 0); p.box(10, 10, 11, 11, 2.5)
     p.line((15.5, 13), (15.5, 18), fill=0, w=1.8); p.line((13, 15.5), (18, 15.5), fill=0, w=1.8)
-def sudoku(p):
-    for r in range(3):
-        for c in range(3):
-            if (r*3+c) % 2: p.box(3.6+c*6, 3.6+r*6, 4.8, 4.8, 1, line=1.3)
-            else: p.box(3.6+c*6, 3.6+r*6, 4.8, 4.8, 1)
 def wifi(p):
     p.dot(12, 18.5, 2)
     for r in (5.5, 9.5, 13.5): p.ring(12, 18.5, r, 2.2, 225, 315)
@@ -113,8 +108,34 @@ def stop(p): p.box(5.5, 5.5, 13, 13, 2.5)
 def back(p): p.line((14.5, 5), (8, 12), (14.5, 19), w=2.8)
 def forward(p): p.line((9.5, 5), (16, 12), (9.5, 19), w=2.8)
 def screen(p): p.box(3, 4.5, 18, 12.5, 2.5, line=2); p.line((8.5, 20.5), (15.5, 20.5))
-icons = [assistant, alarm, radio, gear, timer, calendar, merge, sudoku, wifi, moon, update, info, sun,
-         volume, turn, theme, play, stop, back, forward, screen]
+def cloud_(p, x=0, y=0):
+    p.dot(7.5+x, 14+y, 4); p.dot(12.5+x, 11+y, 5.2); p.dot(17+x, 14.5+y, 3.5); p.box(6+x, 13+y, 12.5, 5, 2.4)
+def cloud(p): cloud_(p)
+def partly(p):
+    p.dot(16.5, 7.5, 3.4)
+    for k in range(8):
+        a = math.radians(k*45); p.line((16.5+5.4*math.cos(a), 7.5+5.4*math.sin(a)), (16.5+6.6*math.cos(a), 7.5+6.6*math.sin(a)), w=1.5)
+    p.dot(7, 16, 5.1, 0); p.dot(12, 13, 6.3, 0); p.dot(16, 16.5, 4.6, 0); cloud_(p, -1, 2)
+def fog(p):
+    p.line((6, 7), (18, 7)); p.line((3.5, 11), (16, 11)); p.line((8, 15), (20.5, 15)); p.line((5.5, 19), (17, 19))
+def rain(p):
+    cloud_(p, 0, -3.5)
+    for x in (8, 12.3, 16.6): p.line((x, 17.5), (x-1.3, 21), w=1.8)
+def storm(p):
+    cloud_(p, 0, -3.5); p.poly((12.6, 15.5), (8.6, 20), (11.4, 20), (10.4, 23.6), (15, 18.6), (12.2, 18.6), (14, 15.5))
+def money(p):
+    p.ring(12, 12, 8.8); p.line((14.8, 8.8), (12, 7.8), (9.3, 9), (9.6, 11), (14.4, 13), (14.7, 15), (12, 16.2), (9.2, 15.2), w=1.8)
+    p.line((12, 6), (12, 18), w=1.6)
+def calculator(p):
+    p.box(5, 2.5, 14, 19, 3, line=2); p.box(8, 6, 8, 3.6, 1)
+    for x in (8.8, 12, 15.2):
+        for y in (13, 17): p.dot(x, y, 1.25)
+def shikaku(p):
+    p.box(3, 3, 18, 18, 2.5, line=2); p.line((10, 4), (10, 20), w=1.8); p.line((10, 13), (20, 13), w=1.8); p.line((4, 16), (10, 16), w=1.8)
+    p.dot(15, 8.5, 1.6); p.dot(6.6, 10, 1.3); p.dot(15, 17, 1.3)
+icons = [assistant, alarm, radio, gear, timer, calendar, merge, shikaku, wifi, moon, update, info, sun,
+         volume, turn, theme, play, stop, back, forward, screen,
+         cloud, partly, fog, rain, storm, money, calculator]
 for size in (22, 34):
     for i, paint in enumerate(icons):
         p = Pen(); paint(p)

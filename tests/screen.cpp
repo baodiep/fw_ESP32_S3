@@ -158,7 +158,7 @@ int main() {
     render("api-xiaozhi");
     a.page = Page::Update;
     snprintf(a.update.address, sizeof a.update.address, "http://192.168.100.123");
-    snprintf(a.update.latest, sizeof a.update.latest, "0.7.4");
+    snprintf(a.update.latest, sizeof a.update.latest, "0.8.0");
     a.update.percent = 42;
     for (int i = 0; i <= int(Upgrade::BadFile); i++) {
         a.update.state = Upgrade(i);
@@ -218,19 +218,110 @@ int main() {
     a.merge.over = a.sure = true;
     render("merge-other");
     a.sure = false;
-    a.page = Page::Sudoku;
-    a.sudoku.begin(2026);
-    uint8_t answer[81];
-    memcpy(answer, a.sudoku.given, 81);
-    games::Solver().solve(answer, 1);
-    for (int i = 0, n = 0; i < 81 && n < 9; i++)
-        if (!a.sudoku.given[i]) {
-            a.sudoku.selected = int8_t(i);
-            a.sudoku.put(++n == 9 ? answer[i] % 9 + 1 : answer[i]); // the last one is wrong
+    a.page = Page::Shikaku;
+    a.sure = false;
+    for (int level = 0; level < 3; level++) {
+        a.shikaku.level = uint8_t(level);
+        a.shikaku.begin(2026);
+        if (level < 2)
+            render("shikaku-size");
+    }
+    a.shikaku.level = 1;
+    a.shikaku.begin(2026);
+    for (int y = 0; y < 8; y += 2)
+        for (int x = 0; x < 8; x += 3) // every rectangle that fits, and a few that do not
+            for (int w = 1; w <= 8 - x; w++)
+                for (int h = 1; h <= 8 - y; h++) {
+                    games::Area r{uint8_t(x), uint8_t(y), uint8_t(w), uint8_t(h)};
+                    if (a.shikaku.fits(r)) {
+                        a.shikaku.press(x, y);
+                        a.shikaku.drag(x + w - 1, y + h - 1);
+                        a.shikaku.lift();
+                    }
+                }
+    a.shikaku.press(6, 6);
+    a.shikaku.drag(7, 7);
+    a.shikaku.lift();
+    both("shikaku");
+    a.shikaku.press(1, 1);
+    a.shikaku.drag(3, 2);
+    render("shikaku-draw");
+    a.shikaku.trial = {};
+    a.shikaku.solved = a.sure = true;
+    render("shikaku-other");
+    a.sure = false;
+    // Weather: nothing yet, then every sky and the widest numbers.
+    a.page = Page::Weather;
+    for (auto state : {info::Load::None, info::Load::Busy, info::Load::Failed}) {
+        a.weather.state = state;
+        render("weather-none");
+    }
+    a.weather.city = 0;
+    a.weather.day = true;
+    a.weather.now = 27.6f, a.weather.feels = 30.2f, a.weather.wind = 15.8f, a.weather.humidity = 84, a.weather.code = 2;
+    a.weather.state = info::Load::Ready;
+    const uint8_t codes[] = {2, 3, 61, 95, 45};
+    for (int i = 0; i < 5; i++) {
+        a.weather.hour[i] = {uint8_t((14 + 3 * i) % 24), codes[i], uint8_t(i * 25), 27.f - i};
+        a.weather.next[i] = {uint8_t((5 + i) % 7), codes[(i + 2) % 5], uint8_t(100 - i * 20), 18.f + i, 28.f - i};
+    }
+    both("weather");
+    a.weather.now = a.weather.feels = -10, a.weather.humidity = 100, a.weather.wind = 120;
+    for (int code = 0; code < 100; code++) {
+        a.weather.code = uint8_t(code);
+        a.weather.state = code & 1 ? info::Load::Failed : info::Load::Busy;
+        render("weather-codes");
+    }
+    a.page = Page::Cities;
+    both("cities");
+    for (int i = 0; i < info::cityCount; i++) {
+        a.page = Page::Weather;
+        a.picks.city = uint8_t(i);
+        render("weather-city");
+    }
+    a.picks.city = 0;
+    // Prices: none, then real ones with every base and amount.
+    a.page = Page::Money;
+    render("money-none");
+    a.money.state = info::Load::Failed;
+    render("money-none");
+    const double usd[] = {5273., 3637., 48993., 1 / 25700., 1, 1.17, .0064, .1495, 1.35, .65, .7, 1.158, .77, .031, .00068, .128, .0305, .236};
+    memcpy(a.money.usd, usd, sizeof usd);
+    a.money.time = 1798262700;
+    a.money.state = info::Load::Ready;
+    both("money");
+    a.converting = true;
+    a.amount = 1e5;
+    both("money-convert");
+    a.picks.shown |= 3 << 9;
+    for (int base = 0; base < info::kindCount; base++) {
+        a.picks.base = uint8_t(base);
+        for (double n : {1., 1000., 1e9}) {
+            a.amount = n;
+            for (bool on : {false, true})
+                a.converting = on, render("money-many");
         }
-    both("sudoku");
-    a.sudoku.solved = true;
-    render("sudoku-other");
+    }
+    a.money.state = info::Load::Failed;
+    render("money-part");
+    a.page = Page::Kinds;
+    both("kinds");
+    a.full = true;
+    render("kinds-full");
+    a.page = Page::Calc;
+    both("calc-empty");
+    for (char k : std::string("1250000*3+15%"))
+        a.calc.press(k);
+    both("calc");
+    a.calc.press('=');
+    render("calc-done");
+    a.calc = {};
+    for (char k : std::string("-123456789012345*123456789012345/-7"))
+        a.calc.press(k), render("calc-long");
+    a.calc = {};
+    for (char k : std::string("5/0"))
+        a.calc.press(k);
+    render("calc-zero");
     a.missed = 1 | 2 | 8 | 16;
     render("missed");
     a.missed = 0, a.ringing = 1 | 2 | 4 | 8;
@@ -242,7 +333,8 @@ int main() {
     a.sheet = true;
     render("first-centre");
     a.sheet = false;
-    for (Page p : {Page::Calendar, Page::Wifi, Page::Talk, Page::Timer, Page::Settings, Page::About, Page::Update}) {
+    for (Page p : {Page::Calendar, Page::Wifi, Page::Talk, Page::Timer, Page::Settings, Page::About, Page::Update,
+                   Page::Weather, Page::Money, Page::Calc, Page::Cities, Page::Kinds}) {
         a.page = p;
         render("first-other");
     }

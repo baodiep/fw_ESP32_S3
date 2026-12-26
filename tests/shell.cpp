@@ -91,8 +91,8 @@ int main() {
         assert(v.home == 0);
         drag(W * 3 / 4, 100, W / 4, 110);
         // Every app opens from its icon, and closes by Back or by a swipe up.
-        for (Page p : {Page::Timer, Page::Calendar, Page::Merge, Page::Sudoku, Page::Wifi, Page::Rest, Page::Update,
-                       Page::About, Page::Talk, Page::Alarms, Page::Radio, Page::Settings}) {
+        for (Page p : {Page::Timer, Page::Calendar, Page::Merge, Page::Shikaku, Page::Weather, Page::Money, Page::Calc, Page::Wifi, Page::Rest, Page::Update,
+                       Page::Talk, Page::Alarms, Page::Radio, Page::Settings}) {
             int before = host.frames;
             tap(launch(p));
             assert(v.page == p && host.frames > before + 3);
@@ -101,7 +101,7 @@ int main() {
             tap(launch(p));
             const int x = p == Page::Merge && W > H ? 400 : W / 2;
             drag(x, H - 4, x, H - 40, 20); // too short
-            assert(v.page == p || p == Page::Sudoku);
+            assert(v.page == p || p == Page::Shikaku);
             if (v.page == p)
                 drag(x, H - 4, x, H / 3);
             assert(v.page == Page::Home);
@@ -149,6 +149,21 @@ int main() {
         rest();
         assert(v.edit.minute - minute > 6 && v.edit.minute - minute < 12);
         tap(Key::Back);
+        tap(Key::Back);
+        // A drag on the Shikaku board draws, also from the top edge; a tap removes.
+        drag(W / 2, H - 4, W / 2, H / 3);
+        assert(v.page == Page::Home);
+        tap(launch(Page::Shikaku));
+        {
+            const Square q = shikakuBoard(v);
+            drag(q.x + 5, q.y + 5, q.x + q.size + 5, q.y + 2 * q.size + 5);
+            assert(v.page == Page::Shikaku && !v.sheet && v.shikaku.count == 1 && v.shikaku.drawn[0].w == 2 &&
+                   v.shikaku.drawn[0].h == 3);
+            drag(q.x + 5, q.y + 5, q.x + 6, q.y + 6);
+            assert(!v.shikaku.count);
+            drag(q.x + q.size * 5 + 5, q.y + 5, W + 40, -20); // off the board
+            assert(v.shikaku.count <= 1 && v.page == Page::Shikaku);
+        }
         tap(Key::Back);
         // Swipes on the merge board play; they never leave the game.
         if (v.home == 0)

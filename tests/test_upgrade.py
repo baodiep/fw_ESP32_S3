@@ -117,6 +117,6 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(kinds, [(1, 2), (1, 1), (1, 0), (0, 0x10), (0, 0x11)])
         self.assertEqual(flash.nvs(self.new), (0x9000, 0x6000))
         start = app_offset(self.new)
-        self.assertEqual(self.new[start + 48:start + 53], b'0.7.4')
+        self.assertEqual(self.new[start + 48:start + 53], b'0.8.0')
         # A fresh otadata (erased) so the board boots ota_0 after a cable flash.
         self.assertEqual(set(self.new[0x10000:0x12000]), {0xff})

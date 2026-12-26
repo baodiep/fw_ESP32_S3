@@ -2,7 +2,9 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <initializer_list>
+#include <vector>
 using namespace desk;
 using games::Merge;
 using games::Way;
@@ -51,35 +53,71 @@ int main() {
         assert(m.stuck() && tiles(m) == 20);
     }
 
-    // Sudoku: valid, one solution, solvable to the end at every level.
-    games::Solver solver;
-    for (uint32_t seed = 1; seed <= 60; seed++) {
-        games::Sudoku g;
+    // Shikaku: one solution at every level; the test finds it on its own.
+    games::Cutter cutter;
+    for (uint32_t seed = 1; seed <= 150; seed++) {
+        games::Shikaku g;
         g.level = uint8_t(seed % 3);
         g.begin(seed * 7919);
-        int clues = 0;
-        for (int i = 0; i < 81; i++) {
-            clues += g.given[i] != 0;
-            assert(!g.conflict(i));
-        }
-        assert(clues >= (g.level == 0 ? 42 : g.level == 1 ? 34 : 28) && clues <= 45);
-        uint8_t answer[81];
-        memcpy(answer, g.given, 81);
-        assert(solver.solve(answer, 2) == 1);
-        for (int i = 0; i < 81; i++)
-            if (!g.given[i]) {
-                assert(!g.solved);
-                g.selected = int8_t(i);
-                g.put(answer[i]);
+        const int n = g.n;
+        assert(n == games::Shikaku::sizes[g.level] && g.started && !g.solved && !g.count);
+        int sum = 0;
+        for (int i = 0; i < n * n; i++)
+            sum += g.clue[i], assert(g.clue[i] != 1);
+        assert(sum == n * n && cutter.solve(g.clue, n, 2, 100000) == 1);
+        // Fill from the first open cell; count every way to finish.
+        int ways = 0;
+        std::vector<games::Area> path, answer;
+        std::function<void()> fill = [&] {
+            int at = 0;
+            auto covered = [&](int c) {
+                for (auto &a : path)
+                    if (a.has(c % n, c / n))
+                        return true;
+                return false;
+            };
+            while (at < n * n && covered(at))
+                ++at;
+            if (at == n * n) {
+                ++ways, answer = path;
+                return;
             }
-        assert(g.solved);
-        g.put(1);
-        assert(!memcmp(g.value, answer, 81)); // a finished puzzle stays put
+            for (int w = 1; w <= n - at % n; w++)
+                for (int h = 1; h <= n - at / n && w * h <= 12; h++) {
+                    games::Area a{uint8_t(at % n), uint8_t(at / n), uint8_t(w), uint8_t(h)};
+                    bool open = g.fits(a);
+                    for (auto &o : path)
+                        open = open && !a.meets(o);
+                    if (open)
+                        path.push_back(a), fill(), path.pop_back();
+                }
+        };
+        if (n < 10 || seed < 40)
+            fill(), assert(ways == 1);
+        for (auto &a : answer) { // drawn from the far corner
+            assert(!g.solved);
+            g.press(a.x + a.w - 1, a.y + a.h - 1);
+            g.drag(a.x, a.y);
+            g.lift();
+        }
+        assert(answer.empty() || (g.solved && g.count == int(answer.size())));
+        const int kept = g.count;
+        g.press(0, 0), g.lift();
+        assert(g.count == kept); // a finished puzzle stays put
     }
-    uint8_t empty[81]{};
-    assert(solver.solve(empty, 2) == 2);
-    uint8_t bad[81]{5, 5};
-    assert(solver.solve(bad, 2) == 0);
+    const uint8_t loose[9] = {0, 0, 0, 0, 9, 0, 0, 0, 0}, wrong[9] = {5, 0, 0, 0, 0, 0, 0, 0, 4}, two[4] = {2, 0, 0, 2};
+    assert(cutter.solve(loose, 3, 2, 1000) == 1 && cutter.solve(wrong, 3, 2, 1000) == 0 && cutter.solve(two, 2, 2, 1000) == 2);
+    {
+        games::Shikaku g;
+        g.begin(3);
+        g.press(0, 0), assert(g.drag(9, 1) && g.trial.w == 6 && g.trial.h == 2 && !g.drag(7, 1)); // stops at the edge
+        g.lift();
+        assert(g.count == 1 && g.at(5, 1) == 0 && g.at(0, 2) < 0);
+        g.press(3, 1), g.drag(3, 3), g.lift(); // replaces what it touches
+        assert(g.count == 1 && g.at(0, 0) < 0 && g.at(3, 3) == 0);
+        g.press(3, 2), g.lift();
+        assert(!g.count);
+    }
 
     Screen v{};
     Schedule s{};
@@ -107,18 +145,19 @@ int main() {
     go(Key::New);
     assert(!v.sure && v.merge.score == 0);
     go(Key::Back);
-    go(launch(Page::Sudoku));
-    assert(v.sudoku.started);
-    int cell = 0;
-    while (v.sudoku.given[cell])
-        cell++;
-    go(plus(Key::Cell0, cell));
-    go(plus(Key::Digit1, 6));
-    assert(v.sudoku.value[cell] == 7);
+    go(launch(Page::Shikaku));
+    assert(v.shikaku.started && v.shikaku.n == 6);
+    go(Key::Level); // nothing drawn yet: the new size at once
+    assert(v.shikaku.n == 8);
+    v.shikaku.press(0, 0), v.shikaku.drag(1, 1), v.shikaku.lift();
+    go(Key::Level);
+    assert(v.shikaku.n == 8 && v.shikaku.level == 2 && v.shikaku.count == 1);
     go(Key::New);
-    assert(v.sure && v.sudoku.value[cell] == 7);
-    go(Key::Erase);
-    assert(!v.sure && !v.sudoku.value[cell]);
+    assert(v.sure && v.shikaku.count == 1);
+    go(Key::Clear);
+    assert(!v.sure && !v.shikaku.count);
+    go(Key::New);
+    assert(v.shikaku.n == 10);
     go(Key::Back);
     go(launch(Page::Rest));
     go(plus(Key::Rest0, 0));

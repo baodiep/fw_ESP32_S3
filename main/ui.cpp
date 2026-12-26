@@ -7,9 +7,9 @@ namespace {
 using namespace desk;
 // Private-use characters made by tools/font.py, in the same order.
 enum Icon : unsigned {
-    IconTalk = 0xE000, IconAlarm, IconRadio, IconGear, IconTimer, IconCalendar, IconMerge, IconSudoku,
+    IconTalk = 0xE000, IconAlarm, IconRadio, IconGear, IconTimer, IconCalendar, IconMerge, IconShikaku,
     IconWifi, IconMoon, IconUpdate, IconInfo, IconSun, IconVolume, IconTurn, IconTheme, IconPlay, IconStop,
-    IconBack, IconForward, IconScreen
+    IconBack, IconForward, IconScreen, IconCloud, IconPartly, IconFog, IconRain, IconStorm, IconMoney, IconCalc
 };
 inline uint16_t pack(unsigned c) {
     return __builtin_bswap16(uint16_t(((c >> 8) & 0xf800) | ((c >> 5) & 0x7e0) | ((c >> 3) & 31)));
@@ -189,14 +189,17 @@ constexpr App dock[] = {{Page::Talk, "Trợ lý", IconTalk, 0x8b7bf5, 0x5a45d6},
                         {Page::Alarms, "Báo thức", IconAlarm, 0xffb057, 0xe5722b},
                         {Page::Radio, "Radio", IconRadio, 0xf56f8f, 0xc93a68},
                         {Page::Settings, "Cài đặt", IconGear, 0x8495ab, 0x52647d}};
-constexpr App grid[] = {{Page::Timer, "Hẹn giờ", IconTimer, 0x3fc7b4, 0x178a86},
+constexpr App grid[] = {{Page::Weather, "Thời tiết", IconPartly, 0x59b4f5, 0x2a74cf},
+                        {Page::Money, "Tỷ giá", IconMoney, 0x58c98d, 0x23875a},
+                        {Page::Calc, "Máy tính", IconCalc, 0x8c98ad, 0x4d5a72},
+                        {Page::Timer, "Hẹn giờ", IconTimer, 0x3fc7b4, 0x178a86},
                         {Page::Calendar, "Lịch", IconCalendar, 0xf2716a, 0xc23f4a},
-                        {Page::Merge, "Gộp số", IconMerge, 0xf5b84a, 0xd08a1a},
-                        {Page::Sudoku, "Sudoku", IconSudoku, 0x5aa0f2, 0x2f6acb},
+                        {Page::Merge, "2048", IconMerge, 0xf5b84a, 0xd08a1a},
+                        {Page::Shikaku, "Shikaku", IconShikaku, 0x5aa0f2, 0x2f6acb},
                         {Page::Wifi, "Wi-Fi", IconWifi, 0x48b7ea, 0x1c7fbd},
                         {Page::Rest, "Màn nghỉ", IconMoon, 0x6070c8, 0x37418f},
-                        {Page::Update, "Cập nhật", IconUpdate, 0x67c47a, 0x338f54},
-                        {Page::About, "Thông tin", IconInfo, 0x9c8fb8, 0x65588a}};
+                        {Page::Update, "Cập nhật", IconUpdate, 0x67c47a, 0x338f54}};
+constexpr int gridCount = sizeof grid / sizeof *grid;
 constexpr const char *dayNames[] = {"Chủ nhật", "Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy"};
 constexpr const char *dayShort[] = {"T2", "T3", "T4", "T5", "T6", "T7", "CN"};
 
@@ -478,9 +481,9 @@ struct Ui {
             } else if (n)
                 bright(W / 2, 208, list[0].text, list[0].color);
         } else {
-            const int cols = tall ? 3 : 4, cw = (W - 16) / cols, ch = tall ? 108 : 94;
-            for (int i = 0; i < 8; i++)
-                icon(8 + i % cols * cw, (tall ? 44 : 36) + i / cols * ch, cw, 78, grid[i], true);
+            const int cols = tall ? 3 : 5, cw = (W - 16) / cols, ch = tall ? 87 : 94;
+            for (int i = 0; i < gridCount; i++)
+                icon(8 + i % cols * cw, (tall ? 38 : 36) + i / cols * ch, cw, 78, grid[i], true);
         }
         for (int i = 0; i < homePages; i++)
             box(W / 2 - homePages * 7 + i * 14 + 3, dockY - 11, 7, 7, 4, 0xffffff, i == a.home ? 256 : 96);
@@ -1077,65 +1080,247 @@ struct Ui {
             button(366, 258, 106, 46, Key::New, fresh, freshFill);
         }
     }
-    void sudoku() {
-        const auto &q = a.sudoku;
-        const int pick = q.selected, size = 34, ox = 7, oy = tall ? 60 : 7;
-        const unsigned lines = light ? 0x14273e : 0x9db4cc, near = light ? 0xd3e0ee : 0x1c304b,
-                       same = light ? 0xa9d8d1 : 0x2f6277;
+    void shikaku() {
+        const auto &q = a.shikaku;
+        const Square b = shikakuBoard(a);
+        const int n = b.n, side = b.size * n;
+        // Neighbours differ most of the time; the frame tells them apart anyway.
+        static constexpr unsigned night[] = {0x1f5f6b, 0x4a3f7a, 0x6b4a2a, 0x2c5c3c, 0x6a3550, 0x2b4d80},
+                                  noon[] = {0xb5e2dd, 0xd3cbf3, 0xf6d9b0, 0xc2e6c8, 0xf3c6d8, 0xbcd5f6};
         box(0, 0, W, H, 0, c.back);
-        box(ox - 1, oy - 1, 9 * size + 2, 9 * size + 2, 0, lines);
-        for (int i = 0; i < 81; i++) {
-            int r = i / 9, k = i % 9, x = ox + k * size, y = oy + r * size;
-            zone(x, y, size, size, plus(Key::Cell0, i));
-            if (!g)
-                continue;
-            // Thick lines between boxes, thin ones between cells.
-            int gx = k % 3 ? 1 : 2, gy = r % 3 ? 1 : 2;
-            bool peer = pick >= 0 && (pick / 9 == r || pick % 9 == k || (pick / 27 == r / 3 && pick % 9 / 3 == k / 3));
-            unsigned fill = i == pick                                                ? c.accent
-                            : pick >= 0 && q.value[i] && q.value[i] == q.value[pick] ? same
-                            : peer                                                   ? near
-                                                                                     : c.back;
-            box(x + gx - 1, y + gy - 1, size - gx, size - gy, 0, fill);
-            if (!q.value[i])
-                continue;
-            char digit[2] = {char('0' + q.value[i]), 0};
-            label(x + size / 2, y + size / 2 + 1, digit,
-                  i == pick ? c.on : q.conflict(i) ? c.red : q.given[i] ? c.text : light ? c.accent : c.gold, 26);
+        box(b.x - 2, b.y - 2, side + 4, side + 4, 4, c.line);
+        for (int i = 0; g && i < n * n; i++)
+            box(b.x + i % n * b.size, b.y + i / n * b.size, b.size - 1, b.size - 1, 0, c.card);
+        auto area = [&](const games::Area &r, unsigned edge, unsigned fill) {
+            const int x = b.x + r.x * b.size, y = b.y + r.y * b.size, w = r.w * b.size - 1, h = r.h * b.size - 1;
+            box(x, y, w, h, 6, edge);
+            box(x + 2, y + 2, w - 4, h - 4, 4, fill);
+        };
+        for (int i = 0; g && i < q.count; i++) {
+            const auto &r = q.drawn[i];
+            const bool good = q.fits(r);
+            area(r, good ? c.accent : c.red, good ? (light ? noon : night)[(r.x + r.y * 2 + r.w) % 6] : c.back);
         }
+        if (q.trial.w)
+            area(q.trial, c.gold, c.key);
+        for (int i = 0; g && i < n * n; i++)
+            if (q.clue[i]) {
+                snprintf(s, sizeof s, "%d", q.clue[i]);
+                label(b.x + i % n * b.size + b.size / 2, b.y + i / n * b.size + b.size / 2, s, c.text, n < 10 ? 26 : 18);
+            }
         static const char *levels[] = {"Mức: Dễ", "Mức: Vừa", "Mức: Khó"};
         const char *fresh = a.sure ? "Bỏ ván?" : "Ván mới";
         const unsigned freshFill = a.sure ? c.gold : q.solved ? c.accent : c.card;
-        auto digits = [&](int x, int y, int cols, int dx, int dy) {
-            for (int i = 0; i < 9; i++) {
-                char digit[2] = {char('1' + i), 0};
-                Key key = plus(Key::Digit1, i);
-                int px = x + i % cols * dx, py = y + i / cols * dy;
-                zone(px, py, dx - 4, dy - 4, key);
-                box(px, py, dx - 4, dy - 4, 11, lit(key, c.card));
-                label(px + dx / 2 - 2, py + dy / 2 - 2, digit, c.text, 26);
-            }
-        };
+        char state[40];
+        if (q.solved)
+            snprintf(state, sizeof state, "Hoàn thành!");
+        else if (q.trial.w)
+            snprintf(state, sizeof state, "%d × %d = %d", q.trial.w, q.trial.h, q.trial.size());
+        else {
+            int covered = 0;
+            for (int i = 0; i < q.count; i++)
+                covered += q.drawn[i].size();
+            snprintf(state, sizeof state, "Đã chia %d/%d ô", covered, n * n);
+        }
+        const unsigned color = q.solved ? c.accent : q.trial.w ? c.gold : c.dim;
+        const char *help = "Kéo khoanh hình chữ nhật quanh một số, số ô bằng số đó. Chạm để xóa.";
         if (tall) {
             round(28, 32, 40, Key::Back, IconBack, c.card);
             button(60, 13, 120, 38, Key::Level, levels[q.level], c.card);
             button(188, 13, 124, 38, Key::New, fresh, freshFill);
-            if (q.solved)
-                label(W / 2, 414, "Hoàn thành! Giỏi lắm", c.accent);
-            else {
-                digits(8, 374, 5, 61, 48);
-                button(8 + 4 * 61, 422, 57, 44, Key::Erase, "Xóa", c.key);
-            }
+            label(100, 392, state, color);
+            button(212, 374, 100, 36, Key::Clear, "Xóa hết", c.card);
+            para(12, 424, W - 24, help, 2, c.dim, 13);
         } else {
             round(344, 30, 40, Key::Back, IconBack, c.card);
-            button(376, 11, 96, 38, Key::Erase, "Xóa", c.key);
-            if (q.solved) {
-                label(398, 110, "Hoàn thành!", c.accent);
-                label(398, 144, "Giỏi lắm", c.gold);
-            } else
-                digits(324, 58, 3, 50, 50);
+            button(372, 11, 100, 38, Key::Clear, "Xóa hết", c.card);
+            label(397, 76, state, color, q.trial.w || q.solved ? 18 : 13);
+            para(322, 104, 150, help, 5, c.dim, 13);
             button(324, 214, 148, 44, Key::Level, levels[q.level], c.card);
             button(324, 264, 148, 44, Key::New, fresh, freshFill);
+        }
+    }
+    void sky(int cx, int cy, int code, bool day, int size) {
+        const auto k = info::sky(code);
+        const unsigned icon = k == info::Sky::Clear    ? (day ? IconSun : IconMoon)
+                              : k == info::Sky::Partly ? (day ? IconPartly : IconCloud)
+                              : k == info::Sky::Cloudy ? IconCloud
+                              : k == info::Sky::Fog    ? IconFog
+                              : k == info::Sky::Rain   ? IconRain
+                                                       : IconStorm;
+        glyph(cx, cy, icon, k == info::Sky::Clear || k == info::Sky::Partly ? c.gold : k == info::Sky::Rain || k == info::Sky::Storm ? c.accent : c.text, size);
+    }
+    static int whole(float t) { return int(std::lround(t)); }
+    void weather() {
+        const auto &w = a.weather;
+        frame("Thời tiết", Key::Choose, info::cities[a.picks.city].name);
+        const bool known = w.city == a.picks.city;
+        if (!known) {
+            const bool failed = w.state == info::Load::Failed;
+            glyph(W / 2, H / 2 - 40, IconPartly, c.accent, 34);
+            para(24, H / 2, W - 48, !a.online ? "Chưa có Wi-Fi" : failed ? "Không lấy được thời tiết. Máy sẽ tự thử lại." : "Đang tải...",
+                 3, a.online && !failed ? c.dim : c.red);
+            return;
+        }
+        const int cw = tall ? W - 24 : 196, ch = tall ? 134 : 224;
+        zone(12, 76, cw, ch, Key::Fetch);
+        box(12, 76, cw, ch, 16, lit(Key::Fetch, c.card));
+        char line[64];
+        snprintf(s, sizeof s, "%d°", whole(w.now));
+        snprintf(line, sizeof line, "Cảm giác %d° • Ẩm %d%%", whole(w.feels), w.humidity);
+        const char *state = w.state == info::Load::Busy ? "Đang tải..." : w.state == info::Load::Failed ? "Chưa cập nhật được" : "Nguồn: Open-Meteo";
+        const unsigned mood = w.state == info::Load::Failed ? c.red : c.dim;
+        if (tall) {
+            label(94, 128, s, c.text, 76);
+            sky(212, 104, w.code, w.day, 34);
+            label(212, 138, info::skyName(w.code), c.text);
+            label(212, 166, line, c.dim, 13);
+            snprintf(s, sizeof s, "Gió %d km/h • %s", whole(w.wind), state);
+            label(W / 2, 194, s, mood, 13);
+        } else {
+            sky(110, 104, w.code, w.day, 34);
+            label(110, 164, s, c.text, 76);
+            label(110, 216, info::skyName(w.code), c.text);
+            label(110, 242, line, c.dim, 13);
+            snprintf(s, sizeof s, "Gió %d km/h", whole(w.wind));
+            label(110, 262, s, c.dim, 13);
+            label(110, 282, state, mood, 13);
+        }
+        const int x = tall ? 12 : 216, rw = tall ? W - 24 : W - 228, y = tall ? 216 : 76;
+        box(x, y, rw, 92, 14, c.card);
+        for (int i = 0; g && i < info::Weather::hours; i++) {
+            const auto &h = w.hour[i];
+            const int cx = x + 6 + (rw - 12) * (2 * i + 1) / (2 * info::Weather::hours);
+            snprintf(s, sizeof s, "%dh", h.hour);
+            label(cx, y + 14, i ? s : "Bây giờ", c.dim, 13);
+            sky(cx, y + 35, h.code, h.hour >= 6 && h.hour < 18, 22);
+            snprintf(s, sizeof s, "%d°", whole(h.t));
+            label(cx, y + 58, s, c.text);
+            snprintf(s, sizeof s, "%d%%", h.rain);
+            label(cx, y + 79, s, h.rain >= 50 ? c.accent : c.dim, 13);
+        }
+        const int dy = y + 98, step = tall ? 28 : 25;
+        box(x, dy, rw, step * info::Weather::days + (tall ? 6 : 1), 14, c.card);
+        for (int i = 0; g && i < info::Weather::days; i++) {
+            const auto &d = w.next[i];
+            const int cy = dy + step / 2 + i * step + (tall ? 3 : 1);
+            left(x + 12, cy, i ? dayShort[d.weekday] : "Nay", c.text, 13);
+            sky(x + rw * 5 / 16, cy, d.code, true, 22);
+            snprintf(s, sizeof s, "%d%%", d.rain);
+            right(x + rw * 9 / 16, cy, s, d.rain >= 50 ? c.accent : c.dim, 13);
+            snprintf(s, sizeof s, "%d° / %d°", whole(d.low), whole(d.high));
+            right(x + rw - 12, cy, s, c.text, 13);
+        }
+    }
+    // Rows of choices, some of them on.
+    template <class Name, class On> void choices(Key base, int count, int cols, int h, int step, Name name, On on) {
+        const int pitch = (W - 24 + 8) / cols;
+        for (int i = 0; i < count; i++) {
+            const int x = 12 + i % cols * pitch, y = 76 + i / cols * step;
+            const Key key = plus(base, i);
+            zone(x, y, pitch - 8, h, key);
+            box(x, y, pitch - 8, h, 11, on(i) ? c.accent : lit(key, c.card));
+            if (g && width(name(i), 13) > pitch - 12)
+                g->clipped++;
+            label(x + pitch / 2 - 4, y + h / 2, name(i), on(i) ? c.on : c.text, 13);
+        }
+    }
+    void cities() {
+        frame("Chọn nơi");
+        choices(Key::City0, info::cityCount, tall ? 2 : 3, tall ? 36 : 34, tall ? 42 : 38,
+                [](int i) { return info::cities[i].name; }, [&](int i) { return i == a.picks.city; });
+    }
+    void kinds() {
+        frame("Chọn loại");
+        snprintf(s, sizeof s, a.full ? "Chọn từ 2 đến %d loại" : "%d/10 loại", a.full ? info::shownMost : a.picks.count());
+        if (g)
+            right(W - 14, 47, s, a.full ? c.gold : c.dim, 13);
+        choices(Key::Kind0, info::kindCount, tall ? 2 : 3, tall ? 36 : 34, tall ? 42 : 38,
+                [](int i) { return info::kinds[i].name; }, [&](int i) { return bool(a.picks.shown >> i & 1); });
+    }
+    void money() {
+        const auto &m = a.money;
+        const bool busy = m.state == info::Load::Busy;
+        frame("Tỷ giá", Key::Fetch, busy ? "Đang tải" : "Cập nhật");
+        const int cols = tall ? 1 : 2, w = (W - 24 - (cols - 1) * 8) / cols, h = tall ? 28 : 29, step = tall ? 32 : 33;
+        const int count = a.picks.count(), rows = info::shownMost / cols;
+        const bool failed = m.state == info::Load::Failed;
+        if (!a.online && !m.time)
+            snprintf(s, sizeof s, "Chưa có Wi-Fi");
+        else if (m.time) {
+            const int64_t t = m.time + zone_;
+            snprintf(s, sizeof s, "%s%02d:%02d • %s %s%s", failed ? "Thiếu nguồn • " : "",
+                     int(t / 3600 % 24), int(t / 60 % 60), a.converting ? "Đổi từ" : "Giá theo",
+                     info::kinds[a.picks.base].code, failed ? "" : " • Chạm dòng để đổi");
+        } else
+            snprintf(s, sizeof s, failed ? "Không lấy được tỷ giá. Máy sẽ tự thử lại." : "Đang tải...");
+        label(W / 2, 82, s, failed || (!a.online && !m.time) ? c.red : c.dim, 13);
+        for (int row = 0; row < count && row < info::shownMost; row++) {
+            const int i = a.picks.at(row), x = 12 + row / rows * (w + 8), y = 94 + row % rows * step;
+            const bool base = i == a.picks.base;
+            const Key key = plus(Key::Row0, row);
+            zone(x, y, w, step, key);
+            if (!g)
+                continue;
+            box(x, y, w, h, 9, base ? c.accent : lit(key, c.card));
+            char value[48], name[48];
+            const double v = a.converting ? (base ? a.amount : m.convert(a.amount, a.picks.base, i))
+                                          : (base ? 1 : m.convert(1, i, a.picks.base));
+            if (v > 0)
+                info::price(v, value, sizeof value);
+            else
+                strcpy(value, "--");
+            g->fit(info::kinds[i].name, name, sizeof name, w - 30 - width(value, 13), false, 13);
+            left(x + 10, y + h / 2, name, base ? c.on : c.text, 13);
+            right(x + w - 10, y + h / 2, value, base ? c.on : v > 0 ? c.gold : c.dim, 13);
+        }
+        const int by = tall ? 416 : 264, bh = tall ? 30 : 32;
+        button(12, by, 112, bh, Key::Convert, a.converting ? "Bảng giá" : "Đổi tiền", c.key);
+        button(132, by, 112, bh, Key::Choose, "Chọn loại", c.key);
+        if (a.converting)
+            button(252, by, tall ? 56 : 80, bh, Key::More10, "× 10", c.key);
+        const char *from = "ExchangeRate-API, SJC, Gold-API";
+        if (tall)
+            label(W / 2, 457, from, c.dim, 13);
+        else if (!a.converting)
+            para(252, by + 8, W - 260, from, 2, c.dim, 13);
+    }
+    void calculator() {
+        const auto &q = a.calc;
+        box(0, 0, W, H, 0, c.back);
+        const int top = tall ? 60 : 8, dw = tall ? W - 16 : W - 68, dh = tall ? 104 : 84;
+        round(tall ? 28 : 30, tall ? 32 : 30, 40, Key::Back, IconBack, c.card);
+        if (tall)
+            left(58, 32, "Máy tính", c.text);
+        const int x0 = tall ? 8 : 60;
+        box(x0, top, dw, dh, 14, c.card);
+        if (g) {
+            char text[128], shown[160];
+            q.show(text, sizeof text);
+            g->fit(text[0] ? text : "0", shown, sizeof shown, dw - 24, true, q.done ? 26 : 18);
+            right(x0 + dw - 12, top + (tall ? 34 : 26), shown, c.text, q.done ? 26 : 18);
+            const bool partial = q.fault == calc::Fault::Unfinished;
+            if (q.fault == calc::Fault::None && !q.done) {
+                calc::number(q.value, text, sizeof text, calc::Calculator::decimals(q.value));
+                snprintf(shown, sizeof shown, "= %s", text);
+                right(x0 + dw - 12, top + dh - 26, shown, c.accent, width(shown, 26) > dw - 24 ? 18 : 26);
+            } else if (!partial && !q.done)
+                right(x0 + dw - 12, top + dh - 24, q.fault == calc::Fault::Zero ? "Không chia được cho 0" : "Số quá lớn", c.red);
+        }
+        const char *order = tall ? "C(%/789*456-123+0.B=" : "789/C456*B123-(0.%+=";
+        const int cols = tall ? 4 : 5, rows = 20 / cols, ky = top + dh + 8;
+        const int kw = (W - 16 + 6) / cols, kh = (H - (tall ? 14 : 12) - ky + 6) / rows;
+        for (int i = 0; i < 20; i++) {
+            const char k = order[i];
+            const Key key = plus(Key::Calc0, int(strchr(calc::keys, k) - calc::keys));
+            const int x = 8 + i % cols * kw, y = ky + i / cols * kh;
+            const bool digit = (k >= '0' && k <= '9') || k == '.';
+            const char plain[2] = {k == '.' ? ',' : k, 0};
+            const char *cap = k == '(' ? "( )" : k == '*' ? "×" : k == '/' ? "÷" : k == '-' ? "−" : k == 'B' ? "Xóa" : plain;
+            zone(x, y, kw - 6, kh - 6, key);
+            box(x, y, kw - 6, kh - 6, 12, lit(key, k == '=' ? c.accent : digit ? c.card : c.key));
+            label(x + kw / 2 - 3, y + kh / 2 - 3, cap, k == '=' ? c.on : k == 'C' ? c.red : digit ? c.text : c.gold,
+                  k == 'C' || k == 'B' ? 18 : 26);
         }
     }
     void rest() {
@@ -1246,7 +1431,12 @@ struct Ui {
         case Page::Update: update(); break;
         case Page::Radio: radio(); break;
         case Page::Merge: merge(); break;
-        case Page::Sudoku: sudoku(); break;
+        case Page::Shikaku: shikaku(); break;
+        case Page::Weather: weather(); break;
+        case Page::Cities: cities(); break;
+        case Page::Money: money(); break;
+        case Page::Kinds: kinds(); break;
+        case Page::Calc: calculator(); break;
         case Page::Rest: rest(); break;
         case Page::About: about(); break;
         case Page::Api: api(); break;

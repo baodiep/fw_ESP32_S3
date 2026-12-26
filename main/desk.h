@@ -2,6 +2,7 @@
 #include "ai.h"
 #include "schedule.h"
 #include "games.h"
+#include "info.h"
 #include "stations.h"
 #include <algorithm>
 #include <cstdint>
@@ -43,12 +44,12 @@ inline Lunar lunar(int y, int m, int d) {
 
 enum class Voice { Idle, Listening, Waiting, Playing, Failed, TooShort, Offline, Setup, NoAudio };
 enum class Page : uint8_t { Home, Talk, Timer, Alarms, Alarm, Calendar, Settings, Display, Wifi, Keys,
-                            Update, Radio, Merge, Sudoku, Rest, About, Sheet, Alert, Saver,
-                            Api, Voices };
+                            Update, Radio, Merge, Shikaku, Rest, About, Sheet, Alert, Saver,
+                            Api, Voices, Weather, Cities, Money, Kinds, Calc };
 // State of the saved network, and the result of the last attempt from the Wi-Fi page.
 enum class Link : uint8_t { Off, Connecting, Connected };
 enum class Outcome : uint8_t { None, Joining, Joined, WrongPassword, NotFound, Failed };
-enum class Action : uint8_t { None, Scan, Join, Check, Install, Set, Probe, Forget, Web, Sample };
+enum class Action : uint8_t { None, Scan, Join, Check, Install, Set, Probe, Forget, Web, Sample, Fetch };
 // Xiaozhi cloud: activation check, then a WebSocket per question.
 enum class Assistant : uint8_t { Off, Checking, NeedCode, Ready, Failed };
 struct Talk {
@@ -91,7 +92,7 @@ struct Extras {
     uint8_t version = 1, rest = 2;
     uint8_t turn = 0; // quarter turns: 0 and 2 landscape, 1 and 3 portrait
     uint8_t reserved = 0;
-    uint32_t best = 0; // highest score in "Gộp số"
+    uint32_t best = 0; // highest score in 2048
     bool valid() const { return version == 1 && rest < 5 && turn < 4; }
 };
 constexpr int restMinutes[5] = {0, 1, 5, 10, 30};
@@ -170,7 +171,12 @@ enum class Key : uint16_t {
     Stop,
     New,
     Undo,
+    Clear,
     Level,
+    More10, // ten times the amount
+    Convert, // one unit of each, or an amount of the base
+    Fetch,
+    Choose, // another city, or other kinds of money
     SlideLeft, // same order as games::Way
     SlideRight,
     SlideUp,
@@ -182,10 +188,12 @@ enum class Key : uint16_t {
     Day0 = Switch0 + slots, // Monday first
     Net0 = Day0 + 7,
     Char0 = Net0 + 8,      // Char0 + row * 10 + cell, rows 0-2
-    Cell0 = Char0 + 30,    // Sudoku cells, row by row
-    Station0 = Cell0 + 81, // stations.h
-    Digit1 = Station0 + stationCount,
-    Rest0 = Digit1 + 9,  // restMinutes
+    Station0 = Char0 + 30, // stations.h
+    City0 = Station0 + stationCount, // info::cities
+    Kind0 = City0 + info::cityCount, // info::kinds
+    Row0 = Kind0 + info::kindCount,  // prices shown
+    Calc0 = Row0 + info::shownMost,  // calc::keys
+    Rest0 = Calc0 + calc::keyCount,  // restMinutes
     Field0 = Rest0 + 5,  // ai::Field
     Voice0 = Field0 + ai::fields // ai::presets
 };
@@ -240,7 +248,15 @@ struct Screen {
     bool sure{}; // "new game" was tapped once during a game
     uint32_t seed = 1;
     games::Merge merge{};
-    games::Sudoku sudoku{};
+    games::Shikaku shikaku{};
+    calc::Calculator calc{};
+    info::Picks picks{};
+    bool picksDirty{};
+    info::Weather weather{};
+    info::Money money{};
+    double amount = 1; // of the base
+    bool converting{};
+    bool full{};       // a tap on a kind was refused
     bool portrait() const { return extras.turn & 1; }
     int width() const { return portrait() ? 320 : 480; }
     int height() const { return portrait() ? 480 : 320; }
@@ -259,6 +275,15 @@ struct Board {
 };
 inline Board mergeBoard(const Screen &v) {
     return v.portrait() ? Board{7, 66, 62, 76} : Board{8, 8, 70, 76};
+}
+// The Shikaku square: cells of `size` pixels.
+struct Square {
+    int x, y, size, n;
+    bool has(int px, int py) const { return px >= x && py >= y && px < x + size * n && py < y + size * n; }
+};
+inline Square shikakuBoard(const Screen &v) {
+    const int n = v.shikaku.n, size = 304 / n;
+    return v.portrait() ? Square{(320 - size * n) / 2, 62, size, n} : Square{8, (320 - size * n) / 2, size, n};
 }
 inline int weekday(int y, int m, int d) { // 0 is Monday
     return (dayNumber(y, m, d) + 1) % 7;
@@ -294,8 +319,8 @@ inline void enter(Screen &v, Page p) {
         v.month = 0;
     if (p == Page::Merge && !v.merge.started)
         v.merge.begin(v.seed);
-    if (p == Page::Sudoku && !v.sudoku.started)
-        v.sudoku.begin(v.seed);
+    if (p == Page::Shikaku && !v.shikaku.started)
+        v.shikaku.begin(v.seed);
 }
 // Editing an alarm does not touch flash until Save. Only that alarm is copied
 // back so a timer expiry or daily alarm cannot be lost in a dialog.
@@ -351,8 +376,9 @@ inline void navigate(Screen &v, Schedule &s, Key key, int64_t ms, int64_t epoch)
             v.sheet = false;
         return;
     }
-    if (key == Key::Back && v.page == Page::Voices) {
-        v.page = Page::Api; // which still knows where it leads
+    if (key == Key::Back && (v.page == Page::Voices || v.page == Page::Cities || v.page == Page::Kinds)) {
+        // These still know where they lead.
+        v.page = v.page == Page::Voices ? Page::Api : v.page == Page::Cities ? Page::Weather : Page::Money;
         return;
     }
     if (key == Key::Back && v.page != Page::Keys) {
@@ -435,24 +461,65 @@ inline void navigate(Screen &v, Schedule &s, Key key, int64_t ms, int64_t epoch)
         }
         break;
     }
-    case Page::Sudoku: {
-        auto &g = v.sudoku;
-        if (key == Key::Level)
-            g.level = uint8_t((g.level + 1) % games::Sudoku::levels);
-        if (key == Key::Erase)
-            g.put(0);
+    case Page::Shikaku: {
+        auto &g = v.shikaku;
+        if (key == Key::Level) {
+            g.level = uint8_t((g.level + 1) % games::Shikaku::levels);
+            if (!g.count || g.solved)
+                g.begin(v.seed); // otherwise it is for the next one
+        }
+        if (key == Key::Clear)
+            g.clear();
         if (key == Key::New) {
-            if (g.solved || !memcmp(g.given, g.value, sizeof g.given) || sure)
+            if (g.solved || !g.count || sure)
                 g.begin(v.seed);
             else
                 v.sure = true;
         }
-        if (int i = within(key, Key::Cell0, 81); i >= 0)
-            g.selected = int8_t(i);
-        if (int i = within(key, Key::Digit1, 9); i >= 0)
-            g.put(i + 1);
         break;
     }
+    case Page::Weather:
+        if (key == Key::Choose)
+            v.page = Page::Cities;
+        if (key == Key::Fetch)
+            v.action = Action::Fetch;
+        break;
+    case Page::Cities:
+        if (int i = within(key, Key::City0, info::cityCount); i >= 0) {
+            v.picksDirty = v.picksDirty || v.picks.city != i;
+            v.picks.city = uint8_t(i);
+            v.page = Page::Weather;
+        }
+        break;
+    case Page::Money:
+        if (key == Key::Choose)
+            v.page = Page::Kinds, v.full = false;
+        if (key == Key::Fetch)
+            v.action = Action::Fetch;
+        if (key == Key::Convert)
+            v.converting = !v.converting;
+        if (key == Key::More10)
+            v.amount = v.amount >= 1e9 ? 1 : v.amount * 10;
+        if (int row = within(key, Key::Row0, info::shownMost); row >= 0)
+            if (int i = v.picks.at(row); i >= 0 && i != v.picks.base) {
+                v.picks.base = uint8_t(i);
+                v.amount = info::kinds[i].amount;
+                v.picksDirty = true;
+            }
+        break;
+    case Page::Kinds:
+        if (int i = within(key, Key::Kind0, info::kindCount); i >= 0) {
+            const int base = v.picks.base;
+            v.full = !v.picks.toggle(i);
+            v.picksDirty = v.picksDirty || !v.full;
+            if (v.picks.base != base)
+                v.amount = info::kinds[v.picks.base].amount;
+        }
+        break;
+    case Page::Calc:
+        if (int i = within(key, Key::Calc0, calc::keyCount); i >= 0)
+            v.calc.press(calc::keys[i]);
+        break;
     case Page::Rest:
         if (int i = within(key, Key::Rest0, 5); i >= 0 && v.extras.rest != i) {
             v.extras.rest = uint8_t(i);
