@@ -31,6 +31,7 @@ struct Record {
 std::mutex guard;   // the fields below
 std::mutex request; // one question or probe at a time
 Record saved{};
+bool searching = false; // saved apart, so older firmware still reads the record
 ai::Memory memory;
 unsigned chapter = 0; // changes when the conversation is dropped
 desk::Talk shown{};
@@ -64,6 +65,10 @@ ai::Config config() {
     std::lock_guard<std::mutex> lock(guard);
     return saved.config;
 }
+bool searchOn() {
+    std::lock_guard<std::mutex> lock(guard);
+    return searching;
+}
 bool store(const Record &r) {
     nvs_handle_t h;
     if (nvs_open("desk", NVS_READWRITE, &h) != ESP_OK)
@@ -92,14 +97,31 @@ bool apply(const ai::Config &next) {
     return true;
 }
 
+bool keepSearch(bool on) {
+    std::lock_guard<std::mutex> lock(guard);
+    if (on == searching)
+        return true;
+    nvs_handle_t h;
+    if (nvs_open("desk", NVS_READWRITE, &h) != ESP_OK)
+        return false;
+    const bool ok = nvs_set_u8(h, "apiweb", on) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    if (ok) {
+        searching = on;
+        view.note[0] = 0;
+        ++rev;
+    }
+    return ok;
+}
+
 // A 200 answer goes to `sink` when there is one, anything else to `text`.
 Reply post(const std::string &url, const char *key, const char *type, std::initializer_list<Part> body,
-           const Sink &sink, const Stop &stop) {
+           const Sink &sink, const Stop &stop, int timeout = 45000) {
     Reply reply;
     esp_http_client_config_t h{};
     h.url = url.c_str();
     h.method = HTTP_METHOD_POST;
-    h.timeout_ms = 45000;
+    h.timeout_ms = timeout;
     h.crt_bundle_attach = esp_crt_bundle_attach;
     h.disable_auto_redirect = true; // the key stays with the address typed
     h.buffer_size = 2048;
@@ -160,7 +182,7 @@ std::string reason(const Reply &r) {
     return (r.status == 404 ? "Sai URL hoặc model (404)" : "API báo lỗi " + std::to_string(r.status)) +
            (why.empty() ? "" : ": " + ai::clip(ai::plain(why), 120));
 }
-std::string rules() {
+std::string rules(bool search) {
     std::string text = "Bạn là trợ lý giọng nói tiếng Việt trên một chiếc đồng hồ để bàn. Trả lời tối đa 3 câu "
                        "ngắn, tự nhiên để đọc qua loa. Không dùng Markdown, danh sách hay biểu tượng cảm xúc.";
     if (net::clockSet()) {
@@ -172,11 +194,14 @@ std::string rules() {
         strftime(line, sizeof line, " %H:%M ngày %d/%m/%Y.", &t);
         text += std::string(" Bây giờ là ") + days[t.tm_wday] + line;
     }
+    if (search)
+        text += " Khi câu hỏi cần thông tin mới hoặc bạn không chắc, hãy tìm trên web rồi mới trả lời. Không đọc "
+                "đường link và không chèn nguồn trích dẫn.";
     return text;
 }
-Reply chat(const ai::Config &c, const std::string &body, const Stop &stop) {
+Reply chat(const ai::Config &c, const std::string &body, const Stop &stop, bool search) {
     return post(std::string(c.url) + "/chat/completions", c.key, "application/json", {{body.data(), body.size()}},
-                nullptr, stop);
+                nullptr, stop, search ? 90000 : 45000);
 }
 // Speech may live at another service with its own key.
 std::string speechUrl(const ai::Config &c, const char *path) {
@@ -268,12 +293,13 @@ void probeTask(void *) {
         std::lock_guard<std::mutex> one(request);
         const auto c = config();
         const Stop never = [] { return false; };
-        auto r = chat(c, ai::Memory{}.request(c.chat, "Trả lời một từ.", "Chào"), never);
+        const bool search = searchOn();
+        auto r = chat(c, ai::Memory{}.request(c.chat, "Trả lời một từ.", "Chào", search), never, search);
         std::string why;
         if (r.status != 200 || field(r.text, {"choices", "0", "message", "content"}).empty())
             why = reason(r);
         if (!why.empty())
-            setNote("Trò chuyện: " + why, false);
+            setNote((search && r.status == 400 ? "Trò chuyện (thử tắt Tìm web): " : "Trò chuyện: ") + why, false);
         else {
             setNote("Trò chuyện được • Đang thử giọng nói...", true, true);
             std::string silent, mute;
@@ -304,28 +330,36 @@ esp_err_t page(httpd_req_t *r) {
         "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
         "<title>Trợ lý AI</title><style>body{font:17px sans-serif;max-width:30em;margin:1.5em auto;padding:0 1em}"
         "label{display:block;margin:.9em 0 .2em}input{width:100%;box-sizing:border-box;font:inherit;padding:.5em}"
-        "button{font:inherit;padding:.6em 1.4em;margin-top:1.2em}small{color:#666}</style>"
+        "input[type=checkbox]{width:auto}button{font:inherit;padding:.6em 1.4em;margin-top:1.2em}small{color:#666}</style>"
         "<h2>API AI kiểu OpenAI</h2><form id=f>"
         "<label>URL API</label><input name=url placeholder='https://api.openai.com/v1' autocapitalize=off>"
         "<label>Key</label><input name=key autocomplete=off autocapitalize=off>"
         "<label>Model trò chuyện</label><input name=chat autocapitalize=off>"
+        "<label><input type=checkbox name=web> Tìm web khi cần (9router với model cx/...)</label>"
         "<h3>Giọng nói</h3><small>Để trống URL và key nếu dùng chung nhà cung cấp ở trên.</small>"
         "<label>URL giọng nói</label><input name=voiceUrl autocapitalize=off>"
         "<label>Key giọng nói</label><input name=voiceKey autocomplete=off autocapitalize=off>"
         "<label>Model nhận giọng nói</label><input name=stt autocapitalize=off>"
-        "<label>Model đọc</label><input name=tts autocapitalize=off>"
+        "<label>Model đọc (chọn hoặc gõ)</label><input name=tts list=voices autocapitalize=off>"
         "<label>Tên giọng</label><input name=voice autocapitalize=off>"
         "<h3>Mã trên màn hình mạch</h3><input name=code inputmode=numeric maxlength=6 required>"
         "<button>Lưu vào mạch</button></form><p id=m></p>"
         "<small>Trang này gửi key qua Wi-Fi không mã hóa. Chỉ dùng trên mạng của bạn.</small><script>"
         "fetch('/config').then(r=>r.json()).then(c=>{for(const k in c)if(k=='key'||k=='voiceKey')"
-        "f[k].placeholder=c[k]?'Đã lưu, để trống để giữ':'Chưa có';else f[k].value=c[k]});"
+        "f[k].placeholder=c[k]?'Đã lưu, để trống để giữ':'Chưa có';else if(k=='web')f.web.checked=c.web;else f[k].value=c[k]});"
         "f.onsubmit=e=>{e.preventDefault();m.textContent='Đang lưu...';"
         "fetch('/config',{method:'POST',headers:{'Content-Type':'application/json'},"
         "body:JSON.stringify(Object.fromEntries(new FormData(f)))}).then(r=>r.text())"
         ".then(t=>m.textContent=t).catch(()=>m.textContent='Mất kết nối với mạch')}</script>";
     httpd_resp_set_type(r, "text/html; charset=utf-8");
-    return httpd_resp_send(r, html, sizeof html - 1);
+    std::string list = "<datalist id=voices>";
+    for (const auto &p : ai::presets)
+        list += std::string("<option value='") + p.model + "'>" + p.name + " (" + p.about + ")</option>";
+    list += "</datalist>";
+    if (httpd_resp_send_chunk(r, html, sizeof html - 1) != ESP_OK ||
+        httpd_resp_send_chunk(r, list.data(), list.size()) != ESP_OK)
+        return ESP_FAIL;
+    return httpd_resp_send_chunk(r, nullptr, 0);
 }
 // The keys themselves never leave the board, only whether there is one.
 esp_err_t read(httpd_req_t *r) {
@@ -335,7 +369,7 @@ esp_err_t read(httpd_req_t *r) {
         out += (i ? ",\"" : "\"") + std::string(names[i]) + "\":";
         out += ai::secret(i) ? (c.text(i)[0] ? "true" : "false") : ai::quote(c.text(i));
     }
-    out += "}";
+    out += std::string(",\"web\":") + (searchOn() ? "true}" : "false}");
     httpd_resp_set_type(r, "application/json");
     httpd_resp_set_hdr(r, "Cache-Control", "no-store");
     return httpd_resp_send(r, out.data(), out.size());
@@ -378,7 +412,7 @@ esp_err_t write(httpd_req_t *r) {
                                                             "địa chỉ trong mạng nhà như 192.168.1.10."
                                                           : "Có ô chứa ký tự lạ hoặc quá dài.");
     }
-    if (!apply(next))
+    if (!apply(next) || !keepSearch(!field(body, {"web"}).empty())) // a ticked box is sent as "on"
         return refuse("500 Internal Server Error", "Không ghi được vào Flash");
     return httpd_resp_sendstr(r, "Đã lưu. Chạm Thử API trên mạch để kiểm tra.");
 }
@@ -396,6 +430,9 @@ void start() {
             r->config.text(i)[ai::room[i]] = 0;
         saved = *r;
     }
+    uint8_t on = 0;
+    if (nvs_get_u8(h, "apiweb", &on) == ESP_OK)
+        searching = on != 0;
     nvs_close(h);
     ++rev;
 }
@@ -406,6 +443,10 @@ bool ready() {
 bool set(int i, const char *text) {
     auto next = config();
     return ai::assign(next, i, text) && apply(next);
+}
+void web(bool on) {
+    if (!keepSearch(on))
+        setNote("Không ghi được vào Flash", false);
 }
 void forget() {
     std::lock_guard<std::mutex> lock(guard);
@@ -481,6 +522,7 @@ void snapshot(desk::ApiView &out, desk::Talk &talk) {
             snprintf(view.value[i], sizeof view.value[i], "%s", t);
     }
     view.ready = ai::ready(c);
+    view.web = searching;
     out = view;
     talk = shown;
     talk.turns = uint8_t(memory.size());
@@ -507,14 +549,22 @@ bool talk(const int16_t *pcm, int samples, const std::function<bool(const int16_
     if (question.empty())
         return fail("Không nghe rõ. Giữ nút và nói lại nhé.");
     setText(shown.heard, sizeof shown.heard, question);
-    std::string body;
+    std::string body, bare; // `bare` asks again where searching is refused
     unsigned during;
     {
         std::lock_guard<std::mutex> lock(guard);
         during = chapter;
-        body = memory.request(c.chat, rules(), question);
+        body = memory.request(c.chat, rules(searching), question, searching);
+        if (searching)
+            bare = memory.request(c.chat, rules(false), question);
     }
-    r = chat(c, body, cancelled);
+    r = chat(c, body, cancelled, !bare.empty());
+    if (!bare.empty() && (r.status == 400 || r.status == 422) && !cancelled()) {
+        const std::string why = reason(r);
+        r = chat(c, bare, cancelled, false);
+        if (r.status == 200)
+            setNote("Không tìm web được: " + why, false);
+    }
     if (cancelled())
         return false;
     const std::string answer = ai::plain(r.status == 200 ? field(r.text, {"choices", "0", "message", "content"}) : "");
@@ -533,5 +583,17 @@ bool talk(const int16_t *pcm, int samples, const std::function<bool(const int16_
         setText(shown.reply, sizeof shown.reply, answer + " (Chưa đọc được: " + why + ")");
     }
     return true;
+}
+bool sample(const std::function<bool(const int16_t *, int)> &sink, const std::function<bool()> &cancelled) {
+    std::lock_guard<std::mutex> one(request);
+    const auto c = config();
+    const std::string why = !ai::ready(c)       ? "Điền URL và model trước"
+                            : !net::clockSet() ? "Đang chờ lấy giờ"
+                                               : speak(c, "Xin chào! Mình là trợ lý của bạn, rất vui được gặp bạn.",
+                                                       sink, cancelled);
+    if (cancelled())
+        return false;
+    setNote(why.empty() ? "" : "Đọc: " + why, why.empty());
+    return why.empty();
 }
 } // namespace api

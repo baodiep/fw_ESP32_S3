@@ -148,6 +148,25 @@ int main() {
     }
     sniff("RIFF", 1, Sound::Unknown, "");
 
+    // Searching is a tool in the request; its sources are not shown or read.
+    const std::string with = Memory{}.request("m", "r", "q", true), without = Memory{}.request("m", "r", "q");
+    assert(with == without.substr(0, without.size() - 1) + ",\"tools\":[{\"type\":\"web_search\"}]}");
+    assert(plain("Giá tăng ([a.vn](https://a.vn/x)).") == "Giá tăng.");
+    assert(plain("Giá tăng ([a.vn](https://a.vn/x), [b.com](http://b.com)) hôm nay") == "Giá tăng hôm nay");
+    assert(plain("Giá tăng [a.vn](https://a.vn).") == "Giá tăng.");
+    assert(plain("Xem [trang chủ](https://a.vn) nhé") == "Xem trang chủ nhé");
+    assert(plain("[a.vn](https://a.vn)") == "" && plain("[a.vn](https://a.vn) Có.") == "Có.");
+    assert(plain("Tăng \xee\x88\x80" "cite\xee\x88\x82turn0\xee\x88\x81. Hết") == "Tăng. Hết");
+    for (const char *t : {"](http", "[x](http", "([](http)", "\xee\x88\x80", "x](https://a.vn) [", "f(x) [1] (2)"})
+        plain(t);
+    assert(plain("f(x) [1] (2)") == "f(x) [1] (2)");
+    assert(spoken("Xem https://a.vn/b nhé http://c") == "Xem  nhé ");
+    for (const auto &p : presets) {
+        Config one;
+        assert(assign(one, Tts, p.model) && preset(one.tts) == &p - presets);
+    }
+    assert(preset("tts-1") == -1);
+
     // On the screen: open the settings, type an address, then a key.
     using namespace desk;
     Screen v;
@@ -175,6 +194,27 @@ int main() {
     assert(strlen(v.entry.text) == 255);
     press(desk::Key::Back);
     assert(v.page == Page::Api && !v.entry.text[0] && v.action == Action::None);
+    // The voices: pick one, or type a name and come back to the list.
+    press(desk::Key::Web);
+    assert(v.action == Action::Web);
+    v.action = Action::None;
+    press(plus(desk::Key::Field0, ai::Tts));
+    assert(v.page == Page::Voices && v.action == Action::None);
+    press(plus(desk::Key::Voice0, 1));
+    assert(v.page == Page::Voices && v.action == Action::Set && v.entry.field == ai::Tts &&
+           !strcmp(v.entry.text, ai::presets[1].model));
+    v.action = Action::None;
+    press(desk::Key::Sample);
+    assert(v.action == Action::Sample);
+    v.action = Action::None;
+    for (int field : {int(ai::Tts), int(ai::Voice)}) {
+        press(plus(desk::Key::Field0, field));
+        assert(v.page == Page::Keys && v.entry.field == field);
+        press(desk::Key::Back);
+        assert(v.page == Page::Voices);
+    }
+    press(desk::Key::Back);
+    assert(v.page == Page::Api);
     press(desk::Key::Back);
     assert(v.page == Page::Talk);
     press(desk::Key::Forget);

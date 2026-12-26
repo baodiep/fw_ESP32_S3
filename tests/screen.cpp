@@ -126,10 +126,23 @@ int main() {
     const char *values[] = {"https://api.openai.com/v1", "••••x7Qa", "gpt-4o-mini", "alloy", "", "", "whisper-1", "tts-1"};
     for (int i = 0; i < ai::fields; i++)
         snprintf(a.api.value[i], sizeof a.api.value[i], "%s", values[i]);
+    a.api.web = true;
     both("api");
+    a.page = Page::Voices;
+    both("voices"); // a model typed by hand
+    snprintf(a.api.value[ai::Tts], sizeof a.api.value[ai::Tts], "%s", ai::presets[0].model);
+    for (int i = 0; i <= int(Voice::NoAudio); i++) {
+        a.voice = Voice(i);
+        render("voices-state");
+    }
+    a.voice = Voice::Idle;
+    both("voices");
+    a.page = Page::Api;
     snprintf(a.api.note, sizeof a.api.note, "Trò chuyện, nghe được • Đọc: Sai URL hoặc model (404): The model does not exist or you do not have access to it");
     snprintf(a.api.value[4], sizeof a.api.value[4], "https://mot-nha-cung-cap-khac.example.com/openai/v1");
     render("api-failed");
+    a.page = Page::Voices;
+    render("voices-failed");
     a.page = Page::Keys;
     for (int i = 0; i < ai::fields; i++) {
         a.entry.field = int8_t(i);
@@ -145,7 +158,7 @@ int main() {
     render("api-xiaozhi");
     a.page = Page::Update;
     snprintf(a.update.address, sizeof a.update.address, "http://192.168.100.123");
-    snprintf(a.update.latest, sizeof a.update.latest, "0.7.3");
+    snprintf(a.update.latest, sizeof a.update.latest, "0.7.4");
     a.update.percent = 42;
     for (int i = 0; i <= int(Upgrade::BadFile); i++) {
         a.update.state = Upgrade(i);

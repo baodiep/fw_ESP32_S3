@@ -23,6 +23,7 @@ std::atomic<Voice> state{Voice::Idle};
 std::atomic_bool pressed{}, alarmOn{};
 // Set while the assistant still writes the answer; the speaker plays as it grows.
 std::atomic_bool streaming{}, useXiaozhi{true};
+std::atomic_bool sampling{}; // the recorder is to play a sample, not to listen
 std::atomic_uint generation{};
 TaskHandle_t recorder;
 char *question, *answer;
@@ -41,10 +42,46 @@ void pauseMs(int n) {
     vTaskDelay(pdMS_TO_TICKS(n));
 }
 
+// Fills the answer buffer from `run(keep, stop)` while the speaker empties it.
+template <class Run> void deliver(unsigned id, Run &&run) {
+    state = Voice::Waiting;
+    answerSize = 0;
+    streaming = true;
+    auto stop = [id]() { return id != generation || alarmOn; };
+    auto keep = [id](const int16_t *pcm, int samples) {
+        int have = answerSize, bytes = samples * 2;
+        if (id != generation || alarmOn || have + bytes > MaxOut)
+            return false;
+        memcpy(answer + have, pcm, bytes);
+        answerSize = have + bytes;
+        // Start once 0.3 s is buffered so a slow packet does not cut a word.
+        if (state == Voice::Waiting && have + bytes >= Rate * 2 * 3 / 10)
+            state = Voice::Playing;
+        return true;
+    };
+    const auto result = run(keep, stop);
+    streaming = false;
+    if (state == Voice::Waiting) {
+        if (stop())
+            state = Voice::Idle;
+        else if (answerSize)
+            state = Voice::Playing;
+        else
+            state = result == xz::Result::NeedCode ? Voice::Setup
+                    : result == xz::Result::Ok     ? Voice::Idle
+                                                   : Voice::Failed;
+    }
+}
 void record(void *) {
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         auto id = generation.load();
+        if (sampling.exchange(false)) {
+            deliver(id, [](auto &keep, auto &stop) {
+                return api::sample(keep, stop) ? xz::Result::Ok : xz::Result::Failed;
+            });
+            continue;
+        }
         int used = 0;
         // Drain more than one RX DMA queue before keeping the first sample.
         bool ok = true;
@@ -57,37 +94,14 @@ void record(void *) {
         }
         const bool cloud = useXiaozhi, own = !cloud && api::ready();
         if (ok && used >= Rate * 2 / 4 && id == generation && !alarmOn && (cloud || own)) {
-            state = Voice::Waiting;
-            answerSize = 0;
-            streaming = true;
-            auto stop = [id]() { return id != generation || alarmOn; };
-            auto keep = [id](const int16_t *pcm, int samples) {
-                int have = answerSize, bytes = samples * 2;
-                if (id != generation || alarmOn || have + bytes > MaxOut)
-                    return false;
-                memcpy(answer + have, pcm, bytes);
-                answerSize = have + bytes;
-                // Start once 0.3 s is buffered so a slow packet does not cut a word.
-                if (state == Voice::Waiting && have + bytes >= Rate * 2 * 3 / 10)
-                    state = Voice::Playing;
-                return true;
-            };
-            auto pcm = reinterpret_cast<int16_t *>(question);
-            auto result = cloud                                 ? xz::talk(pcm, used / 2, keep, stop)
-                          : api::talk(pcm, used / 2, keep, stop) ? xz::Result::Ok
-                                                                 : xz::Result::Failed;
-            memset(question, 0, used);
-            streaming = false;
-            if (state == Voice::Waiting) {
-                if (stop())
-                    state = Voice::Idle;
-                else if (answerSize)
-                    state = Voice::Playing;
-                else
-                    state = result == xz::Result::NeedCode ? Voice::Setup
-                            : result == xz::Result::Ok     ? Voice::Idle
-                                                           : Voice::Failed;
-            }
+            deliver(id, [&](auto &keep, auto &stop) {
+                auto pcm = reinterpret_cast<int16_t *>(question);
+                auto result = cloud                                 ? xz::talk(pcm, used / 2, keep, stop)
+                              : api::talk(pcm, used / 2, keep, stop) ? xz::Result::Ok
+                                                                     : xz::Result::Failed;
+                memset(question, 0, used);
+                return result;
+            });
         } else if (ok && used >= Rate * 2 / 4 && id == generation && !alarmOn) {
             state = Voice::Waiting;
             if (net::configured())
@@ -152,6 +166,19 @@ void speaker(void *) {
             board::play(music, sizeof music);
         } else
             pauseMs(15);
+    }
+}
+void sample() {
+    if (state == Voice::Listening || state == Voice::Waiting || state == Voice::Playing || alarmOn)
+        return;
+    if (!sound || !recorder)
+        state = Voice::NoAudio;
+    else if (!net::connected())
+        state = Voice::Offline;
+    else {
+        state = Voice::Waiting;
+        sampling = true;
+        xTaskNotifyGive(recorder);
     }
 }
 void ask() {
@@ -277,11 +304,15 @@ extern "C" void app_main() {
         }
         if (view.action == Action::Probe)
             api::probe();
+        if (view.action == Action::Web)
+            api::web(!view.api.web);
+        if (view.action == Action::Sample)
+            sample();
         if (view.action == Action::Forget)
             api::forget();
         view.action = Action::None;
         // Never both: each has its own page and port 80.
-        api::serve((view.page == Page::Api || (view.page == Page::Keys && view.entry.field >= 0)) &&
+        api::serve((view.page == Page::Api || view.page == Page::Voices || (view.page == Page::Keys && view.entry.field >= 0)) &&
                    !useXiaozhi && net::connected());
         ota::serve(view.page == Page::Update && net::connected());
         if (auto r = ota::revision(); r != updateSeen) {

@@ -11,8 +11,8 @@ permissions:
   contents: write
 
 env:
-  IMAGE: FNK0104N-ST77922-v0.7.3.bin
-  PRERELEASE: v0.7.3-rc1
+  IMAGE: FNK0104N-ST77922-v0.7.4.bin
+  PRERELEASE: v0.7.4-rc1
 
 jobs:
   build:
@@ -79,7 +79,7 @@ jobs:
         with:
           tag_name: ${{ env.PRERELEASE }}
           target_commitish: ${{ github.sha }}
-          name: v0.7.3 (thử nghiệm) · đọc câu trả lời dài theo từng đoạn
+          name: v0.7.4 (thử nghiệm) · tìm kiếm web, chọn giọng đọc
           prerelease: true
           overwrite_files: true
           body: |
@@ -94,6 +94,7 @@ jobs:
             previews/apps.png
             previews/centre.png
             previews/api.png
+            previews/voices.png
 
       - name: Publish the OTA feed
         if: github.event_name == 'push' && github.ref == 'refs/heads/ota'

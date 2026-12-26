@@ -44,11 +44,11 @@ inline Lunar lunar(int y, int m, int d) {
 enum class Voice { Idle, Listening, Waiting, Playing, Failed, TooShort, Offline, Setup, NoAudio };
 enum class Page : uint8_t { Home, Talk, Timer, Alarms, Alarm, Calendar, Settings, Display, Wifi, Keys,
                             Update, Radio, Merge, Sudoku, Rest, About, Sheet, Alert, Saver,
-                            Api };
+                            Api, Voices };
 // State of the saved network, and the result of the last attempt from the Wi-Fi page.
 enum class Link : uint8_t { Off, Connecting, Connected };
 enum class Outcome : uint8_t { None, Joining, Joined, WrongPassword, NotFound, Failed };
-enum class Action : uint8_t { None, Scan, Join, Check, Install, Set, Probe, Forget };
+enum class Action : uint8_t { None, Scan, Join, Check, Install, Set, Probe, Forget, Web, Sample };
 // Xiaozhi cloud: activation check, then a WebSocket per question.
 enum class Assistant : uint8_t { Off, Checking, NeedCode, Ready, Failed };
 struct Talk {
@@ -64,6 +64,7 @@ struct ApiView {
     char address[40]{}, code[8]{}; // the page for a phone, while it is open
     char note[200]{};              // result of the last try
     bool ready{}, busy{}, good{};
+    bool web{}; // may search the web
 };
 // Firmware update: check the release feed and install, or receive a file
 // uploaded from a phone on the same Wi-Fi.
@@ -147,6 +148,8 @@ enum class Key : uint16_t {
     Turn,
     Protocol,
     Probe,
+    Web,
+    Sample,
     Forget,
     RestNow,
     Tune,
@@ -183,8 +186,13 @@ enum class Key : uint16_t {
     Station0 = Cell0 + 81, // stations.h
     Digit1 = Station0 + stationCount,
     Rest0 = Digit1 + 9,  // restMinutes
-    Field0 = Rest0 + 5   // ai::Field
+    Field0 = Rest0 + 5,  // ai::Field
+    Voice0 = Field0 + ai::fields // ai::presets
 };
+// Where a setting of the custom API is typed from.
+constexpr Page fieldPage(int field) {
+    return field == ai::Voice || field == ai::Tts ? Page::Voices : Page::Api;
+}
 constexpr int presetMinutes[5] = {1, 5, 15, 30, 60};
 constexpr Key plus(Key base, int n) {
     return Key(int(base) + n);
@@ -343,6 +351,10 @@ inline void navigate(Screen &v, Schedule &s, Key key, int64_t ms, int64_t epoch)
             v.sheet = false;
         return;
     }
+    if (key == Key::Back && v.page == Page::Voices) {
+        v.page = Page::Api; // which still knows where it leads
+        return;
+    }
     if (key == Key::Back && v.page != Page::Keys) {
         if (v.page == Page::Merge)
             keepBest(v);
@@ -478,8 +490,23 @@ inline void navigate(Screen &v, Schedule &s, Key key, int64_t ms, int64_t epoch)
         break;
     }
     case Page::Api:
+    case Page::Voices:
         if (key == Key::Probe)
             v.action = Action::Probe;
+        if (key == Key::Web)
+            v.action = Action::Web;
+        if (key == Key::Sample)
+            v.action = Action::Sample;
+        if (int i = within(key, Key::Voice0, ai::presetCount); i >= 0) {
+            v.entry = Entry{};
+            v.entry.field = ai::Tts;
+            strcpy(v.entry.text, ai::presets[i].model);
+            v.action = Action::Set;
+        }
+        if (v.page == Page::Api && key == plus(Key::Field0, ai::Tts)) {
+            v.page = Page::Voices;
+            break;
+        }
         if (int i = within(key, Key::Field0, ai::fields); i >= 0) {
             v.entry = Entry{};
             v.entry.field = int8_t(i);
@@ -508,14 +535,14 @@ inline void navigate(Screen &v, Schedule &s, Key key, int64_t ms, int64_t epoch)
         if (key == Key::Reveal)
             e.hide = !e.hide;
         if (key == Key::Back) {
-            v.page = e.field >= 0 ? Page::Api : Page::Wifi;
+            v.page = e.field >= 0 ? fieldPage(e.field) : Page::Wifi;
             e = Entry{};
         } else if (key == Key::Connect && e.field >= 0) {
             ai::Config check;
             e.invalid = !ai::assign(check, e.field, e.text);
             if (!e.invalid) {
                 v.action = Action::Set; // main.cpp clears the entry
-                v.page = Page::Api;
+                v.page = fieldPage(e.field);
             }
         } else if (key == Key::Connect) {
             if (e.naming) {

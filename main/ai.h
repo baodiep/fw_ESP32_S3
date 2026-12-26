@@ -23,6 +23,25 @@ struct Config {
     const char *text(int i) const { return const_cast<Config *>(this)->text(i); }
 };
 constexpr int room[fields] = {191, 255, 63, 31, 191, 255, 63, 63}; // characters
+// Voices to pick instead of typing the speech model, named as 9router does.
+struct Preset {
+    const char *model, *name, *about;
+};
+constexpr Preset presets[] = {{"edge-tts/vi-VN-HoaiMyNeural", "Hoài My", "Edge • nữ"},
+                              {"edge-tts/vi-VN-NamMinhNeural", "Nam Minh", "Edge • nam"},
+                              {"google-tts/vi", "Google Dịch", "Google"},
+                              {"selfhosted-tts/vieneu-v4/nho-ngot-ngao", "Ngọt Ngào", "VieNeu Bắc"},
+                              {"selfhosted-tts/vieneu-v4/tuong-vy", "Tưởng Vy", "VieNeu Nam"},
+                              {"selfhosted-tts/vieneu-v4/dang-quan", "Đăng Quân", "VieNeu Nam"},
+                              {"gemini/gemini-2.5-flash-preview-tts/Leda", "Leda", "Gemini • nữ"},
+                              {"gemini/gemini-2.5-flash-preview-tts/Puck", "Puck", "Gemini • nam"}};
+constexpr int presetCount = sizeof presets / sizeof *presets;
+inline int preset(const char *model) { // -1 when typed by hand
+    for (int i = 0; i < presetCount; i++)
+        if (!strcmp(model, presets[i].model))
+            return i;
+    return -1;
+}
 constexpr bool secret(int i) {
     return i == Key || i == VoiceKey;
 }
@@ -128,6 +147,43 @@ inline void clean(const char *in, char *out, size_t cap) {
     }
     out[n] = 0;
 }
+// Drops the sources a web search adds: "([vnexpress.net](https://...))" and
+// the marks between U+E200 and U+E201. Other links keep their words.
+inline std::string unlinked(std::string t) {
+    auto drop = [&](size_t from, size_t to) { // and the space before a full stop
+        while (from && t[from - 1] == ' ' && (to >= t.size() || strchr(" .,;:!?)\n", t[to])))
+            --from;
+        t.erase(from, to - from);
+        return from;
+    };
+    for (size_t at; (at = t.find("\xee\x88\x80")) != std::string::npos;) {
+        const size_t end = t.find("\xee\x88\x81", at);
+        drop(at, end == std::string::npos ? t.size() : end + 3);
+    }
+    for (size_t at = 0; (at = t.find("](http", at)) != std::string::npos;) {
+        const size_t open = at ? t.rfind('[', at - 1) : std::string::npos, end = t.find(')', at);
+        if (open == std::string::npos || end == std::string::npos) {
+            ++at;
+            continue;
+        }
+        const std::string words = t.substr(open + 1, at - open - 1);
+        const bool source = words.find(' ') == std::string::npos && words.find('.') != std::string::npos;
+        if (!source && !(open && t[open - 1] == '(')) {
+            t.replace(open, end + 1 - open, words);
+            at = open + words.size();
+            continue;
+        }
+        t.erase(open, end + 1 - open);
+        at = open;
+        // The brackets go with the last source inside them.
+        const size_t left = t.find_last_not_of(" ,;", open ? open - 1 : 0), right = t.find_first_not_of(" ,;", open);
+        if (open && left != std::string::npos && right != std::string::npos && t[left] == '(' && t[right] == ')')
+            at = drop(left, right + 1);
+        else if (!open || t[open - 1] == ' ')
+            at = drop(open, open);
+    }
+    return t;
+}
 // An answer ready to show and to read aloud: no reasoning block, Markdown
 // marks or line breaks.
 inline std::string plain(std::string t) {
@@ -135,6 +191,7 @@ inline std::string plain(std::string t) {
         size_t end = t.find("</think>", at);
         t.erase(at, end == std::string::npos ? end : end + 8 - at);
     }
+    t = unlinked(std::move(t));
     std::string out;
     for (char ch : t) {
         if (ch == '*' || ch == '#' || ch == '`')
@@ -186,8 +243,10 @@ class Memory {
         }
     }
     // The body of a chat request: instructions, the earlier exchanges in
-    // order, then the new question.
-    std::string request(const char *model, const std::string &rules, const std::string &question) const {
+    // order, then the new question. With `search` the service may look on the
+    // web by itself before it answers, as Codex does behind 9router.
+    std::string request(const char *model, const std::string &rules, const std::string &question,
+                        bool search = false) const {
         std::string out = "{\"model\":" + quote(model) + ",\"stream\":false,\"messages\":[";
         auto say = [&](const char *role, const std::string &text) {
             if (out.back() == '}')
@@ -200,7 +259,7 @@ class Memory {
             say("assistant", t.answered);
         }
         say("user", question);
-        return out + "]}";
+        return out + (search ? "],\"tools\":[{\"type\":\"web_search\"}]}" : "]}");
     }
 };
 
@@ -209,7 +268,11 @@ inline bool takesLanguage(const std::string &model) {
     return model != "cx/transcribe" && model != "codex/transcribe";
 }
 // Some speech services put the text into XML as it is, where these break it.
-inline std::string spoken(const std::string &t) {
+// Nobody wants an address spelled out either.
+inline std::string spoken(std::string t) {
+    for (const char *scheme : {"https://", "http://"})
+        for (size_t at; (at = t.find(scheme)) != std::string::npos;)
+            t.erase(at, std::min(t.find(' ', at), t.size()) - at);
     std::string out;
     for (char ch : t)
         if (ch == '&')

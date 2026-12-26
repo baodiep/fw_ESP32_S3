@@ -736,6 +736,17 @@ struct Ui {
     }
     static constexpr const char *fieldNames[ai::fields] = {"URL API", "Key", "Model", "Tên giọng",
                                                            "URL giọng", "Key giọng", "Model nghe", "Model đọc"};
+    void row(int x, int y, int w, int h, int i, const char *name, const char *value, unsigned color, bool end = false) {
+        const Key key = plus(Key::Field0, i);
+        zone(x, y, w, h, key);
+        if (!g)
+            return;
+        box(x, y, w, h, 10, lit(key, c.card));
+        left(x + 10, y + h / 2, name, c.text, 13);
+        char cut[256];
+        g->fit(value, cut, sizeof cut, w - 32 - width(name, 13), end, 13);
+        right(x + w - 10, y + h / 2, cut, color, 13);
+    }
     void api() {
         const auto &v = a.api;
         const bool own = !a.xiaozhi();
@@ -756,19 +767,21 @@ struct Ui {
         for (int i = 0; i < ai::fields; i++) {
             // Landscape: the chat on the left, speech on the right.
             const int x = 12 + (tall ? 0 : i / 4) * (w + 8), y = 118 + (tall ? i : i % 4) * step;
-            const Key key = plus(Key::Field0, i);
-            zone(x, y, w, h, key);
-            if (!g)
+            if (i == ai::Voice) { // typed on the page of voices; its place is free
+                zone(x, y, w, h, Key::Web);
+                box(x, y, w, h, 10, lit(Key::Web, c.card));
+                left(x + 10, y + h / 2, "Tìm web khi cần", c.text, 13);
+                toggle(x + w - 56, y + 1, v.web);
                 continue;
-            box(x, y, w, h, 10, lit(key, c.card));
-            left(x + 10, y + h / 2, fieldNames[i], c.text, 13);
+            }
             const bool shared = (i == ai::VoiceUrl || i == ai::VoiceKey) && !v.value[ai::VoiceUrl][0];
             const bool needed = !v.value[i][0] && (i == ai::Url || i == ai::Key);
-            char cut[256];
             const char *value = v.value[i] + (strncmp(v.value[i], "https://", 8) ? 0 : 8);
-            g->fit(v.value[i][0] ? value : shared ? "Dùng chung" : "Chưa có", cut, sizeof cut,
-                   w - 32 - width(fieldNames[i], 13), ai::isUrl(i) && v.value[i][0], 13);
-            right(x + w - 10, y + h / 2, cut, needed ? c.gold : c.dim, 13);
+            if (int p = i == ai::Tts ? ai::preset(value) : -1; p >= 0)
+                value = ai::presets[p].name;
+            row(x, y, w, h, i, i == ai::Tts ? "Giọng đọc" : fieldNames[i],
+                v.value[i][0] ? value : shared ? "Dùng chung" : "Chưa có", needed ? c.gold : c.dim,
+                ai::isUrl(i) && v.value[i][0]);
         }
         const int y = tall ? 400 : 270;
         const char *note = v.note[0] ? v.note : v.ready ? "Chạm Thử API để kiểm tra" : "Cần URL và key để bắt đầu";
@@ -777,6 +790,33 @@ struct Ui {
             snprintf(s, sizeof s, tall ? "Nhập bằng điện thoại: %s Mã: %s" : "Điện thoại: %s • Mã: %s", v.address, v.code);
             para(12, tall ? 438 : 293, W - 24, s, tall ? 2 : 1, c.gold, 13);
         }
+    }
+    void voices() {
+        const auto &v = a.api;
+        const bool wait = a.voice == Voice::Waiting, play = a.voice == Voice::Playing;
+        frame("Giọng đọc", Key::Sample, wait ? "Đang tải" : play ? "Đang đọc" : "Nghe thử", v.ready && !wait && !play);
+        const int cols = tall ? 1 : 2, w = (W - 24 - (cols - 1) * 8) / cols, h = tall ? 32 : 38, step = h + (tall ? 3 : 4);
+        const int chosen = ai::preset(v.value[ai::Tts]), rows = ai::presetCount / cols;
+        for (int i = 0; i < ai::presetCount; i++) {
+            const int x = 12 + i / rows * (w + 8), y = 76 + i % rows * step;
+            const Key key = plus(Key::Voice0, i);
+            zone(x, y, w, h, key);
+            box(x, y, w, h, 11, i == chosen ? c.accent : lit(key, c.card));
+            if (g && width(ai::presets[i].name, 13) + width(ai::presets[i].about, 13) > w - 32)
+                g->clipped++;
+            left(x + 12, y + h / 2, ai::presets[i].name, i == chosen ? c.on : c.text, 13);
+            right(x + w - 12, y + h / 2, ai::presets[i].about, i == chosen ? c.on : c.dim, 13);
+        }
+        int y = 76 + rows * step + 2, x = 12;
+        for (int i : {int(ai::Tts), int(ai::Voice)}) {
+            row(x, y, w, 31, i, fieldNames[i], v.value[i][0] ? v.value[i] : "Chưa có", c.dim);
+            tall ? y += 34 : x += w + 8;
+        }
+        const char *note = v.note[0]                    ? v.note
+                           : a.voice == Voice::Offline ? "Chưa có Wi-Fi"
+                           : a.voice == Voice::NoAudio ? "Kiểm tra loa"
+                                                       : "VieNeu, Gemini cần key trong 9router";
+        para(12, tall ? 439 : 298, W - 24, note, tall ? 2 : 1, v.note[0] ? (v.good ? c.accent : c.red) : c.dim, 13);
     }
     void display() {
         frame("Sáng và âm lượng");
@@ -1210,6 +1250,7 @@ struct Ui {
         case Page::Rest: rest(); break;
         case Page::About: about(); break;
         case Page::Api: api(); break;
+        case Page::Voices: voices(); break;
         case Page::Sheet: sheet(); break;
         case Page::Alert: alert(); break;
         case Page::Saver: saver(); break;
